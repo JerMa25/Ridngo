@@ -1,5 +1,6 @@
 import { KEYCHAIN } from './api';
 import api from './api';
+import { mapService } from './mapService';
 import * as SecureStore from 'expo-secure-store';
 import { tr } from '../i18n';
 
@@ -97,32 +98,10 @@ export const userService = {
 
 export const geocodeService = {
   search: async (query: string): Promise<Array<{ name: string; lat: number; lon: number }>> => {
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=cm&limit=5`,
-        { headers: { 'Accept-Language': 'fr' } }
-      );
-      const data = await res.json();
-      return data.map((item: any) => ({
-        name: item.display_name,
-        lat: parseFloat(item.lat),
-        lon: parseFloat(item.lon),
-      }));
-    } catch {
-      return [];
-    }
+    return mapService.forwardGeocode(query);
   },
 
   reverseGeocode: async (lat: number, lon: number): Promise<string> => {
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
-        { headers: { 'Accept-Language': 'fr' } }
-      );
-      const data = await res.json();
-      return data.display_name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-    } catch {
-      return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-    }
+    return mapService.reverseGeocode(lat, lon);
   },
 };

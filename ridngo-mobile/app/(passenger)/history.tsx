@@ -12,6 +12,7 @@ import { Spacing, Radius } from '../../src/types/theme';
 import { RideResponse } from '../../src/types/api';
 import { withOfflineFallback, CacheKeys } from '../../src/services/offlineCache';
 import { tr } from '../../src/i18n';
+import { getYowyobTileUrl } from '../../src/services/mapService';
 
 const { width: SW } = Dimensions.get('window');
 
@@ -31,7 +32,7 @@ const buildMiniMap = (startLat?: number, startLon?: number, endLat?: number, end
 <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;background:${bg};}</style>
 </head><body><div id="map"></div><script>
 var map=L.map('map',{zoomControl:false,attributionControl:false,dragging:false,scrollWheelZoom:false}).setView([${startLat},${startLon}],13);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+L.tileLayer('${getYowyobTileUrl()}').addTo(map);
 var orangeIcon=L.divIcon({html:'<div style="width:10px;height:10px;border-radius:50%;background:#FF8C00;border:2px solid white;box-shadow:0 1px 4px rgba(0,0,0,0.5)"></div>',iconSize:[10,10],className:''});
 var blueIcon=L.divIcon({html:'<div style="width:10px;height:10px;border-radius:50%;background:#3B82F6;border:2px solid white;box-shadow:0 1px 4px rgba(0,0,0,0.5)"></div>',iconSize:[10,10],className:''});
 L.marker([${startLat},${startLon}],{icon:orangeIcon}).addTo(map);

@@ -42,6 +42,8 @@ type OfferState = 'PENDING' | 'BID_RECEIVED' | 'DRIVER_SELECTED' | 'VALIDATED' |
 type ViewState = 'idle' | 'applied' | 'selected' | 'confirmed' | 'error';
 
 // ─── Carte OSM inline ─────────────────────────────────────────────────────────
+import { getYowyobTileUrl, getYowyobRouteUrl } from '../../../src/services/mapService';
+
 function buildMapHTML(
   startLat?: number, startLon?: number,
   endLat?: number,   endLon?: number,
@@ -60,13 +62,19 @@ function buildMapHTML(
     ? `map.fitBounds([[${startLat},${startLon}],[${endLat},${endLon}]], { padding: [40,40] });`
     : `map.setView([${startLat},${startLon}], 14);`;
 
-  // Tracé OSRM si possible (fallback: ligne droite)
+  // Tracé Yowyob Maps Routing si possible (fallback: ligne droite)
   const osrmFetch = hasEnd ? `
-fetch('https://router.project-osrm.org/route/v1/driving/${startLon},${startLat};${endLon},${endLat}?overview=full&geometries=geojson')
+fetch('${getYowyobRouteUrl()}', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ waypoints: [{ lat: ${startLat}, lon: ${startLon} }, { lat: ${endLat}, lon: ${endLon} }], mode: 'CAR' })
+})
   .then(r => r.json())
   .then(d => {
-    if (d.routes && d.routes[0]) {
-      L.geoJSON(d.routes[0].geometry, { style: { color: '#FF8C00', weight: 5, opacity: 0.9 } }).addTo(map);
+    var r0 = d && d.routes && d.routes[0];
+    if (r0 && Array.isArray(r0.corridorPoints) && r0.corridorPoints.length >= 2) {
+      var pts = r0.corridorPoints.map(function(p) { return [p.latitude, p.longitude]; });
+      L.polyline(pts, { color: '#FF8C00', weight: 5, opacity: 0.9 }).addTo(map);
     } else {
       L.polyline([[${startLat},${startLon}],[${endLat},${endLon}]], { color:'#FF8C00', weight:4, dashArray:'8,6' }).addTo(map);
     }
@@ -83,7 +91,7 @@ fetch('https://router.project-osrm.org/route/v1/driving/${startLon},${startLat};
 <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style>
 </head><body><div id="map"></div><script>
 var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${centerLat},${centerLon}],12);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+L.tileLayer('${getYowyobTileUrl()}').addTo(map);
 
 var startIcon = L.divIcon({
   html:'<div style="width:14px;height:14px;border-radius:50%;background:#FF8C00;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',

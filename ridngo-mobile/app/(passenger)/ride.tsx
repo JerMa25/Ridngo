@@ -20,6 +20,7 @@ import { rideService, clearPassengerRideData } from '../../src/services/rideServ
 import { Spacing, Radius } from '../../src/types/theme';
 import { Location, OfferResponse, Bid } from '../../src/types/api';
 import { tr } from '../../src/i18n';
+import { mapService, getYowyobTileUrl } from '../../src/services/mapService';
 
 // ─────────────────────────────────────────────
 // TYPES
@@ -153,7 +154,7 @@ const buildMapHTML = (
 var map = L.map('map', {zoomControl: false, attributionControl: false})
   .setView([${centerLat}, ${centerLon}], ${zoom});
 
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+L.tileLayer('${getYowyobTileUrl()}').addTo(map);
 
 // Marqueur départ : épingle orange (pin SVG)
 var orangeIcon = L.divIcon({
@@ -313,56 +314,24 @@ export default function RideScreen() {
   }, []);
 
   // ─────────────────────────────────────────────
-  // F2 — TRACÉ OSRM (dans le HTML WebView)
-  // Fallback : ligne droite si OSRM inaccessible
+  // F2 — TRACÉ YOWYOB MAPS ROUTING (dans le HTML WebView)
+  // Fallback : ligne droite si service indisponible
   // ─────────────────────────────────────────────
   const fetchRoute = async (start: Location, end: Location) => {
-    // Essai 1 : OSRM public
-    const osrmUrl =
-      `https://router.project-osrm.org/route/v1/driving/` +
-      `${start.lon},${start.lat};${end.lon},${end.lat}` +
-      `?overview=full&geometries=geojson`;
-
     try {
-      console.log('[OSRM] Appel :', osrmUrl);
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(osrmUrl, { signal: controller.signal });
-      clearTimeout(timeout);
-
-      if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
-      const data = await res.json();
-
-      if (data?.routes?.[0]?.geometry) {
-        console.log('[OSRM] Tracé reçu ✓');
-        setRouteGeoJson(data.routes[0].geometry);
+      const route = await mapService.computeRoute([start, end], 'CAR');
+      if (route && route.points.length >= 2) {
+        setRouteGeoJson({
+          type: 'LineString',
+          coordinates: route.points.map(([lat, lon]) => [lon, lat]),
+        });
         return;
       }
-      throw new Error(tr("OSRM : geometry absent"));
     } catch (e: any) {
-      console.warn('[OSRM] Echec :', e?.message ?? e);
-    }
-
-    // Essai 2 : OSRM alternatif
-    const osrmAlt =
-      `https://routing.openstreetmap.de/routed-car/route/v1/driving/` +
-      `${start.lon},${start.lat};${end.lon},${end.lat}` +
-      `?overview=full&geometries=geojson`;
-    try {
-      console.log('[OSRM-alt] Appel :', osrmAlt);
-      const res2 = await fetch(osrmAlt);
-      const data2 = await res2.json();
-      if (data2?.routes?.[0]?.geometry) {
-        console.log('[OSRM-alt] Tracé reçu ✓');
-        setRouteGeoJson(data2.routes[0].geometry);
-        return;
-      }
-    } catch (e2: any) {
-      console.warn('[OSRM-alt] Echec :', e2?.message ?? e2);
+      console.warn('[Yowyob Maps Routing] Echec :', e?.message ?? e);
     }
 
     // Fallback : ligne droite GeoJSON (toujours visible)
-    console.log('[Route] Fallback ligne droite');
     setRouteGeoJson({
       type: 'LineString',
       coordinates: [
@@ -583,18 +552,8 @@ export default function RideScreen() {
       if (msg.type !== 'mapTap') return;
       const { lat, lon } = msg;
 
-      // Reverse geocoding Nominatim
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&addressdetails=1`,
-        { headers: { 'Accept-Language': 'fr' } }
-      );
-      const data = await res.json();
-      const addr = data.address || {};
-      const name =
-        [addr.road, addr.suburb || addr.neighbourhood, addr.city || addr.town]
-          .filter(Boolean).join(', ') ||
-        data.display_name?.split(',').slice(0, 2).join(',') ||
-        `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+      // Reverse geocoding Yowyob Maps
+      const name = await mapService.reverseGeocode(lat, lon);
 
       const loc: Location = { name, lat, lon };
 
@@ -1396,7 +1355,7 @@ const styles = StyleSheet.create({
 // var map = L.map('map', {zoomControl: false, attributionControl: false})
 //   .setView([${centerLat}, ${centerLon}], ${zoom});
 
-// L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+// L.tileLayer('${getYowyobTileUrl()}').addTo(map);
 
 // // Marqueur départ : cercle orange
 // var orangeIcon = L.divIcon({

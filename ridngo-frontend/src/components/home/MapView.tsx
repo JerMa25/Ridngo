@@ -1,218 +1,247 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client"
 import React, { useEffect, useRef, useState } from 'react';
-import NavigooMap from 'navigoo';
-import { tr } from '@/lib/i18n';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { getYowyobTileUrl, mapService } from '@/lib/mapService';
 
 interface MapProps {
   pickup?: { lat: number | string; lon: number | string; name?: string };
   destination?: { lat: number | string; lon: number | string; name?: string };
   partnerPos?: { lat: number | string; lon: number | string };
-  heatmapPoints?: any[]; 
+  heatmapPoints?: any[];
 }
 
+const createPinIcon = (color: string, label: string) =>
+  L.divIcon({
+    className: 'yowyob-custom-pin',
+    html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9999px;background:${color};color:#fff;font-weight:900;font-size:11px;border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.35);">${label}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+  });
+
 export default function MapView({ pickup, destination, partnerPos, heatmapPoints }: MapProps) {
-  const mapInstance = useRef<any>(null);
+  const mapRef = useRef<L.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  // Générer un ID unique pour éviter les conflits DOM lors des re-renders rapides
-  const [mapId] = useState(() => `navigoo-map-${Math.random().toString(36).substr(2, 9)}`);
-  
+  const layersRef = useRef<{
+    pickup?: L.Marker;
+    destination?: L.Marker;
+    partner?: L.Marker;
+    route?: L.Polyline;
+    heatmap?: L.LayerGroup;
+  }>({});
   const [isMapReady, setIsMapReady] = useState(false);
-  const markersRef = useRef<{ start?: any; end?: any; partner?: any }>({});
 
-  // --- 1. INITIALISATION & CLEANUP ROBUSTE ---
+  // 1. Initialisation de la carte avec les tuiles Yowyob Maps
   useEffect(() => {
-    // Si le conteneur n'est pas prêt, on attend
-    if (!containerRef.current) return;
+    if (!containerRef.current || mapRef.current) return;
 
-    // Fonction d'initialisation
-    const initMap = () => {
-      try {
-        // Si une instance existe déjà, on tente de la nettoyer (si l'API le permet)
-        if (mapInstance.current) {
-            try {
-                if (mapInstance.current.map && typeof mapInstance.current.map.remove === 'function') {
-                    mapInstance.current.map.remove();
-                }
-            } catch(e) {}
-            mapInstance.current = null;
-        }
+    const map = L.map(containerRef.current, {
+      center: [3.848, 11.502],
+      zoom: 13,
+      zoomControl: false,
+      attributionControl: false,
+    });
 
-        // Création de la nouvelle instance
-        mapInstance.current = new NavigooMap(mapId, {
-          center: [3.848, 11.502], 
-          zoom: 13, 
-          zoomControl: false,
-          attributionControl: false
-        });
-        
-        // On signale que la carte est prête
-        setIsMapReady(true);
+    L.tileLayer(getYowyobTileUrl('default'), {
+      maxZoom: 19,
+      crossOrigin: true,
+    }).addTo(map);
 
-        // Force un resize pour éviter les tuiles grises
-        setTimeout(() => {
-          if (typeof window !== 'undefined') window.dispatchEvent(new Event('resize'));
-        }, 500);
+    mapRef.current = map;
+    setIsMapReady(true);
 
-      } catch (e) {
-        console.error("Erreur Init Navigoo:", e);
-      }
-    };
+    const timer = setTimeout(() => {
+      map.invalidateSize();
+    }, 300);
 
-    initMap();
-
-    // CLEANUP : C'est ici qu'on évite le bug "removeLayer of null"
     return () => {
+      clearTimeout(timer);
       setIsMapReady(false);
-      if (mapInstance.current) {
-        try {
-           // On essaie de détruire l'instance Leaflet sous-jacente
-           if (mapInstance.current.map && typeof mapInstance.current.map.remove === 'function') {
-               mapInstance.current.map.off(); // Détache les événements
-               mapInstance.current.map.remove(); // Détruit la carte
-           }
-        } catch (e) {
-           // On ignore les erreurs de destruction
-        }
-        mapInstance.current = null;
-      }
+      map.off();
+      map.remove();
+      mapRef.current = null;
+      layersRef.current = {};
     };
-  }, []); // [] : On ne ré-initialise jamais la carte sauf démontage complet
+  }, []);
 
-  // --- 2. LOGIQUE HEATMAP ---
+  // 2. Heatmap des zones de demande
   useEffect(() => {
-    if (!isMapReady || !mapInstance.current) return;
-    const navMap = mapInstance.current;
+    const map = mapRef.current;
+    if (!isMapReady || !map) return;
+
+    if (layersRef.current.heatmap) {
+      map.removeLayer(layersRef.current.heatmap);
+      layersRef.current.heatmap = undefined;
+    }
 
     if (heatmapPoints && heatmapPoints.length > 0) {
-      try {
-        const cleanPoints: [number, number][] = heatmapPoints
-          .map(p => {
-            if (Array.isArray(p) && p.length >= 2) {
-              const lat = parseFloat(p[0]);
-              const lon = parseFloat(p[1]);
-              return (!isNaN(lat) && !isNaN(lon)) ? [lat, lon] : null;
-            }
-            return null;
-          })
-          .filter((p): p is [number, number] => p !== null);
-
-        if (cleanPoints.length > 0) {
-          try { navMap.showHeatmap(cleanPoints); } catch (e) {}
-          if (navMap.map) {
-            navMap.map.fitBounds(cleanPoints, { padding: [50, 50], maxZoom: 15 });
+      const cleanPoints: [number, number][] = heatmapPoints
+        .map((p) => {
+          if (Array.isArray(p) && p.length >= 2) {
+            const lat = parseFloat(p[0]);
+            const lon = parseFloat(p[1]);
+            return !isNaN(lat) && !isNaN(lon) ? ([lat, lon] as [number, number]) : null;
           }
-        }
-      } catch (e) { console.error("Heatmap error", e); }
-    } else {
-      try { navMap.returnToNormalView(); } catch (e) {}
+          return null;
+        })
+        .filter((p): p is [number, number] => p !== null);
+
+      if (cleanPoints.length > 0) {
+        const group = L.layerGroup();
+        cleanPoints.forEach(([lat, lon]) => {
+          L.circleMarker([lat, lon], {
+            radius: 18,
+            fillColor: '#ef4444',
+            fillOpacity: 0.35,
+            stroke: false,
+          }).addTo(group);
+          L.circleMarker([lat, lon], {
+            radius: 7,
+            fillColor: '#f97316',
+            fillOpacity: 0.75,
+            stroke: false,
+          }).addTo(group);
+        });
+        group.addTo(map);
+        layersRef.current.heatmap = group;
+        map.fitBounds(cleanPoints, { padding: [50, 50], maxZoom: 15 });
+      }
     }
   }, [heatmapPoints, isMapReady]);
 
-  // --- 3. LOGIQUE ITINÉRAIRE (CORRECTION BUG) ---
+  // 3. Marqueurs Départ/Arrivée + Tracé d'itinéraire via Yowyob Maps Routing
   useEffect(() => {
-    if (!isMapReady || !mapInstance.current) return;
+    const map = mapRef.current;
+    if (!isMapReady || !map) return;
     if (heatmapPoints && heatmapPoints.length > 0) return;
 
-    const map = mapInstance.current;
     const pLat = parseFloat(pickup?.lat as string);
     const pLon = parseFloat(pickup?.lon as string);
     const dLat = parseFloat(destination?.lat as string);
     const dLon = parseFloat(destination?.lon as string);
 
-    if (isNaN(pLat) || isNaN(pLon) || isNaN(dLat) || isNaN(dLon)) return;
+    if (layersRef.current.pickup) {
+      map.removeLayer(layersRef.current.pickup);
+      layersRef.current.pickup = undefined;
+    }
+    if (layersRef.current.destination) {
+      map.removeLayer(layersRef.current.destination);
+      layersRef.current.destination = undefined;
+    }
+    if (layersRef.current.route) {
+      map.removeLayer(layersRef.current.route);
+      layersRef.current.route = undefined;
+    }
 
-    // Petit délai pour laisser le temps à la carte de respirer entre deux renders
-    const timer = setTimeout(() => {
-        try {
-            // Nettoyage manuel des marqueurs précédents
-            if (markersRef.current.start) {
-                try { map.removePointOfInterest(markersRef.current.start); } catch(e){}
-            }
-            if (markersRef.current.end) {
-                try { map.removePointOfInterest(markersRef.current.end); } catch(e){}
-            }
+    const hasPickup = !isNaN(pLat) && !isNaN(pLon);
+    const hasDest = !isNaN(dLat) && !isNaN(dLon);
 
-            // Création des nouveaux marqueurs
-            const startMarker = map.addPointOfInterest({
-                id: 'pickup-' + Date.now(),
-                coords: [pLat, pLon],
-                name: pickup?.name || 'Départ',
-                category: 'Pickup'
-            });
+    if (hasPickup) {
+      layersRef.current.pickup = L.marker([pLat, pLon], {
+        icon: createPinIcon('#2563eb', 'A'),
+      })
+        .bindPopup(pickup?.name || 'Départ')
+        .addTo(map);
+    }
 
-            const endMarker = map.addPointOfInterest({
-                id: 'dest-' + Date.now(),
-                coords: [dLat, dLon],
-                name: destination?.name || 'Arrivée',
-                category: 'Destination'
-            });
+    if (hasDest) {
+      layersRef.current.destination = L.marker([dLat, dLon], {
+        icon: createPinIcon('#10b981', 'B'),
+      })
+        .bindPopup(destination?.name || 'Arrivée')
+        .addTo(map);
+    }
 
-            markersRef.current.start = startMarker;
-            markersRef.current.end = endMarker;
+    if (!hasPickup || !hasDest) {
+      if (hasPickup) map.setView([pLat, pLon], 14);
+      else if (hasDest) map.setView([dLat, dLon], 14);
+      return;
+    }
 
-            // C'EST ICI QUE L'ERREUR SE PRODUISAIT
-            if (startMarker && endMarker) {
-                try {
-                    map.showRoute(startMarker, endMarker);
-                } catch (routeError: any) {
-                    // Si l'erreur est "Cannot read properties of null (reading 'removeLayer')"
-                    // On l'ignore silencieusement car c'est un bug interne de nettoyage de Navigoo
-                    if (!routeError.message?.includes('removeLayer')) {
-                        console.warn("Erreur tracé route (non bloquant):", routeError);
-                    }
-                }
-            }
-        } catch (globalError) {
-            console.error("Erreur globale MapView Update:", globalError);
-        }
-    }, 100);
+    let cancelled = false;
+    mapService
+      .computeRoute(
+        [
+          { lat: pLat, lon: pLon },
+          { lat: dLat, lon: dLon },
+        ],
+        'CAR'
+      )
+      .then((route) => {
+        if (cancelled || !mapRef.current) return;
+        const pts: [number, number][] =
+          route && route.points.length >= 2
+            ? route.points
+            : [
+                [pLat, pLon],
+                [dLat, dLon],
+              ];
+        const color =
+          route?.displayColorHint === 'RED'
+            ? '#ef4444'
+            : route?.displayColorHint === 'GREEN'
+            ? '#10b981'
+            : '#2563eb';
+        const isFallback = !route || route.points.length < 2;
 
-    return () => clearTimeout(timer);
+        const poly = L.polyline(pts, {
+          color,
+          weight: 5,
+          opacity: 0.9,
+          dashArray: isFallback ? '8, 8' : undefined,
+        }).addTo(mapRef.current);
 
-  }, [pickup?.lat, pickup?.lon, destination?.lat, destination?.lon, heatmapPoints, isMapReady]);
+        layersRef.current.route = poly;
+        mapRef.current.fitBounds(poly.getBounds(), { padding: [50, 50], maxZoom: 15 });
+      });
 
-  // --- 4. LOGIQUE TRACKING ---
+    return () => {
+      cancelled = true;
+    };
+  }, [pickup?.lat, pickup?.lon, pickup?.name, destination?.lat, destination?.lon, destination?.name, heatmapPoints, isMapReady]);
+
+  // 4. Tracking temps réel du partenaire
   useEffect(() => {
-    if (!isMapReady || !mapInstance.current) return;
+    const map = mapRef.current;
+    if (!isMapReady || !map) return;
     if (heatmapPoints && heatmapPoints.length > 0) return;
 
     const lat = parseFloat(partnerPos?.lat as string);
     const lon = parseFloat(partnerPos?.lon as string);
-
     if (isNaN(lat) || isNaN(lon)) return;
 
-    try {
-        if (markersRef.current.partner) {
-            try { mapInstance.current.removePointOfInterest(markersRef.current.partner); } catch(e){}
-        }
-        markersRef.current.partner = mapInstance.current.addPointOfInterest({
-            id: 'moving-partner',
-            coords: [lat, lon],
-            name: 'Position actuelle',
-            category: 'Driver'
-        });
-    } catch (e) {}
-  }, [partnerPos?.lat, partnerPos?.lon, heatmapPoints, isMapReady]);
+    if (layersRef.current.partner) {
+      layersRef.current.partner.setLatLng([lat, lon]);
+    } else {
+      layersRef.current.partner = L.marker([lat, lon], {
+        icon: createPinIcon('#f59e0b', '🚗'),
+      })
+        .bindPopup('Position actuelle')
+        .addTo(map);
+    }
+
+    if (!pickup && !destination) {
+      map.setView([lat, lon], 15);
+    }
+  }, [partnerPos?.lat, partnerPos?.lon, heatmapPoints, isMapReady, pickup, destination]);
 
   return (
     <div className="h-full w-full relative">
-       <div 
-         id={mapId} // ID Unique
-         ref={containerRef} 
-         className="h-full w-full rounded-3xl"
-         style={{ minHeight: '300px', background: '#e5e7eb' }} 
-       />
-       <style jsx global>{`
-         .leaflet-container { 
-            width: 100% !important; 
-            height: 100% !important; 
-            z-index: 1; 
-            border-radius: 1.5rem;
-         }
-         /* Masquer les instructions textuelles de Navigoo si elles apparaissent */
-         .leaflet-routing-container { display: none !important; }
-       `}</style>
+      <div
+        id="yowyob-map-container"
+        ref={containerRef}
+        className="h-full w-full rounded-2xl"
+        style={{ minHeight: '300px', background: '#e5e7eb' }}
+      />
+      <style jsx global>{`
+        .leaflet-container {
+          width: 100% !important;
+          height: 100% !important;
+          z-index: 1;
+          border-radius: 1.5rem;
+        }
+      `}</style>
     </div>
   );
 }

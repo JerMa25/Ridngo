@@ -5,6 +5,7 @@ import { MapPin, Loader2, Navigation } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'react-hot-toast';
 import { tr } from '@/lib/i18n';
+import { mapService, PlaceSuggestion } from '@/lib/mapService';
 
 interface Props {
   placeholder: string;
@@ -17,14 +18,14 @@ interface Props {
   showGPS?: boolean;
 }
 
-export const LocationInput = ({ 
-  placeholder, icon, onSelect, value, 
-  onSuggestionsUpdate, onFocus, 
+export const LocationInput = ({
+  placeholder, icon, onSelect, value,
+  onSuggestionsUpdate, onFocus,
   disableDropdown = false,
-  showGPS = false 
+  showGPS = false
 }: Props) => {
   const [query, setQuery] = useState(value || "");
-  const [suggestions, setSuggestions] = useState<any[]>([]);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
@@ -34,81 +35,53 @@ export const LocationInput = ({
     setQuery(value || "");
   }, [value]);
 
-  // Recherche textuelle classique
+  // Recherche via Yowyob Maps (/places/autocomplete + /geocode/forward)
   useEffect(() => {
     if (!query || query.length < 3 || isLocating) {
       setSuggestions([]);
       return;
     }
-    
+
     if (query === value) return;
 
     const timer = setTimeout(async () => {
       setIsLoading(true);
       try {
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_OSM_BASE_URL}/search?format=json&q=${encodeURIComponent(query)}&countrycodes=cm&limit=5&addressdetails=1&accept-language=fr`
-        );
-        const data = await response.json();
+        const data = await mapService.autocompletePlaces(query);
         setSuggestions(data);
         if (onSuggestionsUpdate) onSuggestionsUpdate(data);
         setIsOpen(true);
       } catch (error) {
-        console.error("Erreur Geocoding:", error);
+        console.error("Erreur Geocoding Yowyob Maps:", error);
       } finally {
         setIsLoading(false);
       }
-    }, 600);
+    }, 450);
 
     return () => clearTimeout(timer);
-  }, [query]); 
+  }, [query]);
 
-  // --- FONCTION DE FORMATAGE D'ADRESSE ---
-  // Permet de transformer le JSON complexe de Nominatim en une chaîne courte (ex: Akwa, Douala)
-  const formatAddress = (addressObj: any) => {
-    if (!addressObj) return "";
-    const road = addressObj.road || addressObj.pedestrian || addressObj.highway;
-    const neighborhood = addressObj.suburb || addressObj.neighbourhood || addressObj.city_district;
-    const city = addressObj.city || addressObj.town || addressObj.village;
-
-    const parts = [];
-    if (road) parts.push(road);
-    if (neighborhood) parts.push(neighborhood);
-    if (city && city !== neighborhood) parts.push(city);
-
-    return parts.length > 0 ? parts.join(', ') : "Ma position";
-  };
-
-  // --- LOGIQUE AUTO-FILL GPS ---
+  // Auto-fill GPS via Yowyob Maps (/geocode/reverse)
   const handleGPSClick = () => {
     if (!navigator.geolocation) {
-      toast.error(tr("La géolocalisation n'est pas supportée."));
+      toast.error(tr("La géolocalisation n'est pas disponible sur cet appareil."));
       return;
     }
 
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(async (position) => {
       const { latitude, longitude } = position.coords;
-      console.log("Position GPS:", latitude, longitude);
       try {
-        // Paramètres cruciaux : zoom=18 (précision rue), addressdetails=1 (pour extraire les quartiers)
-        const res = await fetch(
-          `${process.env.NEXT_PUBLIC_OSM_BASE_URL}/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1&accept-language=fr`
-        );
-        const data = await res.json();
-        
-        // On utilise notre formateur au lieu du display_name brut
-        const simplifiedAddress = formatAddress(data.address);
-        
+        const simplifiedAddress = await mapService.reverseGeocode(latitude, longitude);
         setQuery(simplifiedAddress);
-        onSelect({ 
-          name: simplifiedAddress, 
-          lat: latitude.toString(), 
-          lon: longitude.toString() 
+        onSelect({
+          name: simplifiedAddress,
+          lat: latitude.toString(),
+          lon: longitude.toString()
         });
         setIsOpen(false);
       } catch (e) {
-        console.error("Erreur Reverse Geocoding", e);
+        console.error("Erreur Reverse Geocoding Yowyob Maps", e);
       } finally {
         setIsLocating(false);
       }
@@ -119,43 +92,41 @@ export const LocationInput = ({
     }, { enableHighAccuracy: true });
   };
 
-  const handleSelect = (item: any) => {
-    // Pour les suggestions de recherche, on simplifie aussi si possible
-    const name = formatAddress(item.address) || item.display_name.split(',')[0] + ', ' + (item.address?.city || "");
+  const handleSelect = (item: PlaceSuggestion) => {
+    const name = item.label || item.address || "Lieu sélectionné";
     setQuery(name);
-    onSelect({ name: name, lat: item.lat, lon: item.lon });
+    onSelect({ name, lat: item.lat.toString(), lon: item.lon.toString() });
     setSuggestions([]);
     setIsOpen(false);
   };
 
   return (
     <div className="relative w-full group" ref={wrapperRef}>
-      <div className="absolute left-4 top-1/2 -translate-y-1/2 text-orange-btn z-10">
+      <div className="absolute left-4 top-1/2 -translate-y-1/2 text-primary z-10">
         {isLoading || isLocating ? <Loader2 className="animate-spin" size={20} /> : icon}
       </div>
-      
+
       <input
         type="text"
-        value={query} 
+        value={query}
         onChange={(e) => {
           setQuery(e.target.value);
           setIsOpen(true);
         }}
         onFocus={onFocus}
         placeholder={placeholder}
-        className="w-full bg-foreground/5 border border-transparent rounded-2xl py-4 pl-12 pr-12 outline-none focus:ring-2 focus:ring-orange-btn text-foreground font-bold transition-all placeholder:opacity-30"
+        className="w-full bg-foreground/5 border border-transparent rounded-2xl py-4 pl-12 pr-12 outline-none focus:ring-2 focus:ring-primary text-foreground font-bold transition-all placeholder:opacity-30"
       />
 
-      {/* BOUTON GPS STYLISÉ */}
       {showGPS && (
-        <button 
+        <button
           type="button"
           onClick={handleGPSClick}
           disabled={isLocating}
-          className={`absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-xl transition-all ${isLocating ? 'text-orange-btn' : 'text-foreground/20 hover:text-orange-btn hover:bg-orange-btn/10'}`}
+          className={`absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-xl transition-all ${isLocating ? 'text-primary' : 'text-foreground/20 hover:text-primary hover:bg-primary/10'}`}
           title={tr("Utiliser ma position actuelle")}
         >
-          <Navigation size={18} className={isLocating ? 'fill-orange-btn' : ''} />
+          <Navigation size={18} className={isLocating ? 'fill-primary' : ''} />
         </button>
       )}
 
@@ -173,16 +144,18 @@ export const LocationInput = ({
                   key={index}
                   type="button"
                   onMouseDown={() => handleSelect(item)}
-                  className="w-full text-left p-4 hover:bg-orange-btn/5 border-b border-foreground/5 last:border-0 flex items-start gap-3 transition-colors group"
+                  className="w-full text-left p-4 hover:bg-primary/5 border-b border-foreground/5 last:border-0 flex items-start gap-3 transition-colors group"
                 >
-                  <MapPin size={16} className="text-foreground/20 mt-0.5 group-hover:text-orange-btn shrink-0" />
+                  <MapPin size={16} className="text-foreground/20 mt-0.5 group-hover:text-primary shrink-0" />
                   <div className="flex flex-col">
-                    <span className="text-xs font-black text-foreground/80 leading-tight">
-                      {item.display_name.split(',')[0]}
+                    <span className="text-xs font-bold text-foreground/80 leading-tight">
+                      {item.label}
                     </span>
-                    <span className="text-[10px] font-bold opacity-40 truncate">
-                      {item.display_name.split(',').slice(1, 3).join(',')}
-                    </span>
+                    {item.address && item.address !== item.label && (
+                      <span className="text-[10px] font-bold opacity-40 truncate">
+                        {item.address}
+                      </span>
+                    )}
                   </div>
                 </button>
               ))}

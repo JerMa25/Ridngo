@@ -8,6 +8,7 @@ import { useTheme } from '../../src/context/ThemeContext';
 import { rideService } from '../../src/services/rideService';
 import { Spacing } from '../../src/types/theme';
 import { tr } from '../../src/i18n';
+import { getYowyobTileUrl } from '../../src/services/mapService';
 
 export default function DriverHeatmapScreen() {
   const { Colors } = useTheme();
@@ -50,7 +51,7 @@ export default function DriverHeatmapScreen() {
         <div id="map"></div>
         <script>
           var map = L.map('map', {zoomControl: false, attributionControl: false}).setView(${mapCenter}, 13);
-          L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+          L.tileLayer('${getYowyobTileUrl()}').addTo(map);
           
           var points = ${pointsJS};
           if(points.length > 1) {

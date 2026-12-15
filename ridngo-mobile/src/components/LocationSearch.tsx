@@ -21,11 +21,7 @@ import * as ExpoLocation from 'expo-location';
 import { Spacing, Radius } from '../types/theme';
 import { Location } from '../types/api';
 import { tr } from '../i18n';
-
-// ─────────────────────────────────────────────
-// CONSTANTES
-// ─────────────────────────────────────────────
-const OSM_URL = 'https://nominatim.openstreetmap.org';
+import { mapService } from '../services/mapService';
 
 // POI locaux de Yaoundé — suggestions instantanées
 const POI_LOCAUX: Array<{ nom: string; latitude: number; longitude: number }> = [
@@ -71,7 +67,7 @@ const POI_LOCAUX: Array<{ nom: string; latitude: number; longitude: number }> = 
 // ─────────────────────────────────────────────
 type SuggestionItem =
   | { type: 'poi'; nom: string; latitude: number; longitude: number }
-  | { type: 'osm'; display_name: string; address: any; lat: string; lon: string };
+  | { type: 'yowyob'; label: string; address: string; lat: number; lon: number };
 
 interface Props {
   placeholder: string;
@@ -144,37 +140,37 @@ export function LocationSearch({
 
     setSuggestions(poiResults);
 
-    // 2. Nominatim après debounce 600ms (min 3 caractères)
+    // 2. Yowyob Maps Places/Geocode après debounce 450ms (min 3 caractères)
     if (q.length >= 3) {
       debounceRef.current = setTimeout(async () => {
         setLoading(true);
         try {
-          const res = await fetch(
-            `${OSM_URL}/search?format=json&q=${encodeURIComponent(q)},+Yaound%C3%A9&countrycodes=cm&limit=5&addressdetails=1&accept-language=fr`,
-            { headers: { 'Accept-Language': 'fr' } }
-          );
-          const data = await res.json();
+          const data = await mapService.autocompletePlaces(q);
 
-          // Dédupliquer : exclure résultats OSM dont le nom est déjà dans les POI locaux
-          const osmItems: SuggestionItem[] = (data as any[])
-            .filter((item: any) => {
-              const dispNorm = normStr(item.display_name.split(',')[0]);
+          const remoteItems: SuggestionItem[] = data
+            .filter((item) => {
+              const dispNorm = normStr(item.label || '');
               return !poiResults.some(p =>
                 p.type === 'poi' &&
                 (normStr(p.nom).includes(dispNorm) || dispNorm.includes(normStr(p.nom)))
               );
             })
-            .slice(0, 5 - poiResults.length)
-            .map((item: any) => ({ type: 'osm' as const, ...item }));
+            .slice(0, Math.max(1, 5 - poiResults.length))
+            .map((item) => ({
+              type: 'yowyob' as const,
+              label: item.label,
+              address: item.address,
+              lat: item.lat,
+              lon: item.lon,
+            }));
 
-          setSuggestions([...poiResults, ...osmItems]);
+          setSuggestions([...poiResults, ...remoteItems]);
         } catch {
-          // Garder les POI locaux si Nominatim échoue
           setSuggestions(poiResults);
         } finally {
           setLoading(false);
         }
-      }, 600);
+      }, 450);
     }
   }, []);
 
@@ -185,8 +181,7 @@ export function LocationSearch({
     if (item.type === 'poi') {
       loc = { name: item.nom, lat: item.latitude, lon: item.longitude };
     } else {
-      const name = formatAddress(item.address) || item.display_name.split(',')[0];
-      loc = { name, lat: parseFloat(item.lat), lon: parseFloat(item.lon) };
+      loc = { name: item.label || item.address, lat: item.lat, lon: item.lon };
     }
 
     setQuery(loc.name);
@@ -202,11 +197,7 @@ export function LocationSearch({
     setLocating(true);
     try {
       const pos = await ExpoLocation.getCurrentPositionAsync({ accuracy: ExpoLocation.Accuracy.High });
-      const res = await fetch(
-        `${OSM_URL}/reverse?format=json&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}&zoom=18&addressdetails=1&accept-language=fr`
-      );
-      const data = await res.json();
-      const name = formatAddress(data.address) || 'Ma position';
+      const name = await mapService.reverseGeocode(pos.coords.latitude, pos.coords.longitude);
       setQuery(name);
       setSuggestions([]);
       setModalVisible(false);
@@ -355,12 +346,10 @@ export function LocationSearch({
                 contentContainerStyle={{ paddingBottom: 40 }}
                 renderItem={({ item }) => {
                   const isPoi = item.type === 'poi';
-                  const mainText = isPoi
-                    ? item.nom
-                    : item.display_name.split(',')[0];
+                  const mainText = isPoi ? item.nom : item.label;
                   const subText = isPoi
                     ? `${item.latitude.toFixed(4)}, ${item.longitude.toFixed(4)}`
-                    : item.display_name.split(',').slice(1, 3).join(',').trim();
+                    : item.address;
 
                   return (
                     <TouchableOpacity

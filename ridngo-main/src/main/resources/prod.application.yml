@@ -139,6 +139,9 @@ application:
   syndicate:
     url: https://traefikdev.yowyob.com/ugate
 
+  map:
+    url: ${MAP_API_URL:https://map.yowyob.com}
+
   payment:
     url: 
     commission-rate: 0.10

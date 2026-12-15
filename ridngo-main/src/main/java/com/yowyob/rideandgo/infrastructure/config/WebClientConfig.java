@@ -2,6 +2,7 @@ package com.yowyob.rideandgo.infrastructure.config;
 
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.AuthApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.FareCalculatorClient;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.MapApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.NotificationApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.PaymentApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.SyndicateApiClient;
@@ -196,6 +197,24 @@ public class WebClientConfig {
                 .build();
         WebClientAdapter adapter = WebClientAdapter.create(webClient);
         return HttpServiceProxyFactory.builderFor(adapter).build().createClient(VehicleApiClient.class);
+    }
+
+    @Bean("mapRawWebClient")
+    public WebClient mapRawWebClient(WebClient.Builder builder,
+            @Value("${application.map.url:https://map.yowyob.com}") String url) {
+        return builder
+                .baseUrl(url)
+                .clientConnector(new ReactorClientHttpConnector(httpClient))
+                .filter(kernelAuthFilter())
+                .filter(addBearerToken())
+                .build();
+    }
+
+    @Bean
+    public MapApiClient mapApiClient(
+            @org.springframework.beans.factory.annotation.Qualifier("mapRawWebClient") WebClient mapRawWebClient) {
+        WebClientAdapter adapter = WebClientAdapter.create(mapRawWebClient);
+        return HttpServiceProxyFactory.builderFor(adapter).build().createClient(MapApiClient.class);
     }
 
     /**

@@ -23,6 +23,7 @@ import { RideResponse } from '../../../src/types/api';
 import api from '../../../src/services/api';
 import { RideChat } from '../../../src/components/RideChat';
 import { tr } from '../../../src/i18n';
+import { getYowyobTileUrl } from '../../../src/services/mapService';
 
 const { height: SCREEN_H } = Dimensions.get('window');
 type RideState = 'CREATED' | 'ONGOING' | 'COMPLETED' | 'CANCELLED';
@@ -50,7 +51,7 @@ function buildMapHTML(
 <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style>
 </head><body><div id="map"></div><script>
 var map=L.map('map',{zoomControl:false,attributionControl:false}).setView([${lat},${lon}],14);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+L.tileLayer('${getYowyobTileUrl()}').addTo(map);
 var orangeIcon=L.divIcon({html:'<div style="width:14px;height:14px;border-radius:50%;background:#FF8C00;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',iconSize:[14,14],iconAnchor:[7,7],className:''});
 var carIcon=L.divIcon({html:'<div style="width:32px;height:32px;border-radius:8px;background:#22304A;border:2px solid #FF8C00;display:flex;align-items:center;justify-content:center;font-size:16px;line-height:32px;text-align:center">&#128663;</div>',iconSize:[32,32],iconAnchor:[16,16],className:''});
 var destIcon=L.divIcon({html:'<div style="width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #FF8C00;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',iconSize:[14,14],iconAnchor:[7,7],className:''});
@@ -536,7 +537,7 @@ const s = StyleSheet.create({
 // <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style>
 // </head><body><div id="map"></div><script>
 // var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${lat},${lon}],14);
-// L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+// L.tileLayer('${getYowyobTileUrl()}').addTo(map);
 
 // var orangeIcon = L.divIcon({
 //   html:'<div style="width:14px;height:14px;border-radius:50%;background:#FF8C00;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',

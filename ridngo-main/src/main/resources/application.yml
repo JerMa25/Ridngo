@@ -134,6 +134,9 @@ application:
   syndicate:
     url: https://traefikdev.yowyob.com/ugate
 
+  map:
+    url: ${MAP_API_URL:https://map.yowyob.com}
+
   admin:
     emails: ${ADMIN_EMAILS:} # emails promus admin à la connexion, séparés par des virgules
 

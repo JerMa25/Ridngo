@@ -22,6 +22,7 @@ public class LocationService implements UpdateLocationUseCase, GetRideLocationUs
     private final LocationCachePort locationCachePort;
     private final RideRepositoryPort rideRepositoryPort;
     private final TrackingCalculatorService trackingCalculatorService; // Injection du nouveau service
+    private final MapGatewayService mapGatewayService;
 
     // --- 1. Mise à jour de ma position (Existante) ---
     @Override
@@ -32,6 +33,8 @@ public class LocationService implements UpdateLocationUseCase, GetRideLocationUs
                     String userIdStr = auth.getName(); 
                     try {
                         UUID userId = UUID.fromString(userIdStr);
+                        // Synchronisation asynchrone vers Yowyob Maps Tracking (non bloquant)
+                        mapGatewayService.recordPosition(userIdStr, latitude, longitude).subscribe();
                         return locationCachePort.saveLocation(userId, latitude, longitude);
                     } catch (IllegalArgumentException e) {
                         log.error("Security Context principal is not a valid UUID: {}", userIdStr);
