@@ -62,6 +62,11 @@ public class GlobalExceptionHandler {
     }
 
     // Identifiants client RidnGo refusés par le Kernel : problème de configuration serveur, pas de l'utilisateur
+    @ExceptionHandler(com.yowyob.rideandgo.domain.exception.MapUnavailableException.class)
+    public ProblemDetail handleMapUnavailable(com.yowyob.rideandgo.domain.exception.MapUnavailableException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
+    }
+
     @ExceptionHandler(com.yowyob.rideandgo.domain.exception.KernelClientRejectedException.class)
     public ProblemDetail handleKernelClientRejected(
             com.yowyob.rideandgo.domain.exception.KernelClientRejectedException e) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { tr } from '../i18n';
+import { mapService, RouteInstruction } from './mapService';
 
 export type LatLon = { lat: number; lon: number };
 
@@ -16,23 +17,9 @@ export const formatDistance = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(
 /** Doit rester aligné sur RideService.ARRIVAL_RADIUS_M côté backend. */
 export const ARRIVAL_RADIUS_M = 150;
 
-const MODIFIERS: Record<string, string> = {
-  left: 'tournez à gauche', 'slight left': 'tournez légèrement à gauche', 'sharp left': 'tournez franchement à gauche',
-  right: 'tournez à droite', 'slight right': 'tournez légèrement à droite', 'sharp right': 'tournez franchement à droite',
-  straight: 'continuez tout droit', uturn: 'faites demi-tour',
-};
-
-const describe = (step: any): string => {
-  const m = step?.maneuver || {};
-  const road = step?.name ? tr(' sur {road}', { road: step.name }) : '';
-  if (m.type === 'arrive') return tr("vous êtes arrivé à destination");
-  if (m.type === 'roundabout' || m.type === 'rotary') return tr('au rond-point, prenez la {n}ᵉ sortie', { n: m.exit || 1 }) + road;
-  return tr(MODIFIERS[m.modifier] || 'continuez') + road;
-};
-
-/** Guidage vers `target` à partir de la position GPS fournie : itinéraire OSRM, instruction, distances. */
+/** Guidage vers `target` à partir de la position GPS fournie : itinéraire Yowyob Maps, instruction, distances. */
 export function useRouteGuidance(position: LatLon | null, target: LatLon | null) {
-  const [route, setRoute] = useState<{ distance: number; duration: number; steps: any[] } | null>(null);
+  const [route, setRoute] = useState<{ from: LatLon; distance: number; duration: number; instructions: RouteInstruction[] } | null>(null);
   const [traveled, setTraveled] = useState(0);
   const last = useRef<LatLon | null>(null);
   const routed = useRef<{ from: LatLon; at: number; target: string } | null>(null);
@@ -53,22 +40,36 @@ export function useRouteGuidance(position: LatLon | null, target: LatLon | null)
     // recalcul si changement de cible, déplacement de 40 m ou 30 s écoulées
     if (prev && prev.target === key && metersBetween(prev.from, position) < 40 && Date.now() - prev.at < 30000) return;
     routed.current = { from: position, at: Date.now(), target: key };
-    fetch(`https://router.project-osrm.org/route/v1/driving/${position.lon},${position.lat};${target.lon},${target.lat}?steps=true&overview=false`)
-      .then(r => r.json())
-      .then(j => { const r0 = j?.routes?.[0]; if (r0) setRoute({ distance: r0.distance, duration: r0.duration, steps: r0.legs?.[0]?.steps || [] }); })
-      .catch(() => { /* hors ligne : distance à vol d'oiseau */ });
+
+    const from = position;
+    mapService.computeRoute([from, target], 'CAR').then(res => {
+      if (res) {
+        setRoute({
+          from,
+          distance: res.distanceMeters,
+          duration: res.durationSeconds,
+          instructions: res.instructions || [],
+        });
+      }
+    });
   }, [position?.lat, position?.lon, target?.lat, target?.lon]);
 
   const toTarget = position && target ? metersBetween(position, target) : null;
-  const next = route?.steps?.[1];
-  const toNext = position && next?.maneuver?.location ? metersBetween(position, { lat: next.maneuver.location[1], lon: next.maneuver.location[0] }) : null;
-  const instruction = next ? tr('Dans {distance}, {instruction}', { distance: formatDistance(toNext ?? next.distance), instruction: describe(next) })
-    : toTarget !== null && toTarget < 50 ? 'Vous êtes arrivé' : position ? 'Suivez l’itinéraire' : 'Recherche de votre position GPS…';
+  // Chaque instruction = une manœuvre puis la distance à parcourir jusqu'à la suivante : la prochaine manœuvre
+  // est la 2ᵉ, à la distance de la 1ʳᵉ moins ce qui a été roulé depuis le calcul de l'itinéraire.
+  const steps = route?.instructions ?? [];
+  const upcoming = steps.length > 1 ? steps[1] : undefined;
+  const sinceRouted = position && route ? metersBetween(route.from, position) : 0;
+  const toUpcoming = upcoming ? Math.max(0, (steps[0].distanceMeters ?? 0) - sinceRouted) : 0;
+  const instruction = !position ? tr("Recherche de votre position GPS…")
+    : toTarget !== null && toTarget < 50 ? tr("Vous êtes arrivé")
+    : upcoming?.text ? tr('Dans {distance}, {instruction}', { distance: formatDistance(toUpcoming), instruction: upcoming.text })
+    : steps[0]?.text || tr("Suivez l’itinéraire");
 
   return {
     instruction, toTarget, traveled,
     remaining: route?.distance ?? toTarget,
-    etaMinutes: route ? Math.max(1, Math.round(route.duration / 60)) : null,
+    etaMinutes: route && route.duration > 0 ? Math.max(1, Math.round(route.duration / 60)) : null,
     arrived: toTarget !== null && toTarget <= ARRIVAL_RADIUS_M,
   };
 }

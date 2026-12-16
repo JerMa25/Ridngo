@@ -4,8 +4,8 @@
  * Améliorations v2 :
  *  - Dropdown rendu dans un Modal natif → zIndex garanti au-dessus de la WebView
  *  - Suggestions POI locaux (Yaoundé) instantanées dès 2 caractères
- *  - Nominatim comme fallback après 600ms de debounce
- *  - Icône ⭐ pour les POI locaux, 📍 pour Nominatim
+ *  - Yowyob Maps (lieux puis géocodage) après 450 ms de debounce
+ *  - Icône ⭐ pour les POI locaux, 📍 pour Yowyob Maps
  *  - Bouton GPS (expo-location + reverse geocoding)
  */
 
@@ -21,11 +21,7 @@ import * as ExpoLocation from 'expo-location';
 import { Spacing, Radius } from '../types/theme';
 import { Location } from '../types/api';
 import { tr } from '../i18n';
-
-// ─────────────────────────────────────────────
-// CONSTANTES
-// ─────────────────────────────────────────────
-const OSM_URL = 'https://nominatim.openstreetmap.org';
+import { mapService } from '../services/mapService';
 
 // POI locaux de Yaoundé — suggestions instantanées
 const POI_LOCAUX: Array<{ nom: string; latitude: number; longitude: number }> = [
@@ -71,7 +67,7 @@ const POI_LOCAUX: Array<{ nom: string; latitude: number; longitude: number }> = 
 // ─────────────────────────────────────────────
 type SuggestionItem =
   | { type: 'poi'; nom: string; latitude: number; longitude: number }
-  | { type: 'osm'; display_name: string; address: any; lat: string; lon: string };
+  | { type: 'yowyob'; label: string; address: string; lat: number; lon: number };
 
 interface Props {
   placeholder: string;
@@ -125,7 +121,7 @@ export function LocationSearch({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
-  // ── Recherche combinée POI locaux + Nominatim ──
+  // ── Recherche combinée POI locaux + Yowyob Maps ──
   const search = useCallback((q: string) => {
     setQuery(q);
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -144,37 +140,37 @@ export function LocationSearch({
 
     setSuggestions(poiResults);
 
-    // 2. Nominatim après debounce 600ms (min 3 caractères)
+    // 2. Yowyob Maps Places/Geocode après debounce 450ms (min 3 caractères)
     if (q.length >= 3) {
       debounceRef.current = setTimeout(async () => {
         setLoading(true);
         try {
-          const res = await fetch(
-            `${OSM_URL}/search?format=json&q=${encodeURIComponent(q)},+Yaound%C3%A9&countrycodes=cm&limit=5&addressdetails=1&accept-language=fr`,
-            { headers: { 'Accept-Language': 'fr' } }
-          );
-          const data = await res.json();
+          const data = await mapService.autocompletePlaces(q);
 
-          // Dédupliquer : exclure résultats OSM dont le nom est déjà dans les POI locaux
-          const osmItems: SuggestionItem[] = (data as any[])
-            .filter((item: any) => {
-              const dispNorm = normStr(item.display_name.split(',')[0]);
+          const remoteItems: SuggestionItem[] = data
+            .filter((item) => {
+              const dispNorm = normStr(item.label || '');
               return !poiResults.some(p =>
                 p.type === 'poi' &&
                 (normStr(p.nom).includes(dispNorm) || dispNorm.includes(normStr(p.nom)))
               );
             })
-            .slice(0, 5 - poiResults.length)
-            .map((item: any) => ({ type: 'osm' as const, ...item }));
+            .slice(0, Math.max(1, 5 - poiResults.length))
+            .map((item) => ({
+              type: 'yowyob' as const,
+              label: item.label,
+              address: item.address,
+              lat: item.lat,
+              lon: item.lon,
+            }));
 
-          setSuggestions([...poiResults, ...osmItems]);
+          setSuggestions([...poiResults, ...remoteItems]);
         } catch {
-          // Garder les POI locaux si Nominatim échoue
           setSuggestions(poiResults);
         } finally {
           setLoading(false);
         }
-      }, 600);
+      }, 450);
     }
   }, []);
 
@@ -185,8 +181,7 @@ export function LocationSearch({
     if (item.type === 'poi') {
       loc = { name: item.nom, lat: item.latitude, lon: item.longitude };
     } else {
-      const name = formatAddress(item.address) || item.display_name.split(',')[0];
-      loc = { name, lat: parseFloat(item.lat), lon: parseFloat(item.lon) };
+      loc = { name: item.label || item.address, lat: item.lat, lon: item.lon };
     }
 
     setQuery(loc.name);
@@ -202,11 +197,7 @@ export function LocationSearch({
     setLocating(true);
     try {
       const pos = await ExpoLocation.getCurrentPositionAsync({ accuracy: ExpoLocation.Accuracy.High });
-      const res = await fetch(
-        `${OSM_URL}/reverse?format=json&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}&zoom=18&addressdetails=1&accept-language=fr`
-      );
-      const data = await res.json();
-      const name = formatAddress(data.address) || 'Ma position';
+      const name = await mapService.reverseGeocode(pos.coords.latitude, pos.coords.longitude);
       setQuery(name);
       setSuggestions([]);
       setModalVisible(false);
@@ -355,12 +346,10 @@ export function LocationSearch({
                 contentContainerStyle={{ paddingBottom: 40 }}
                 renderItem={({ item }) => {
                   const isPoi = item.type === 'poi';
-                  const mainText = isPoi
-                    ? item.nom
-                    : item.display_name.split(',')[0];
+                  const mainText = isPoi ? item.nom : item.label;
                   const subText = isPoi
                     ? `${item.latitude.toFixed(4)}, ${item.longitude.toFixed(4)}`
-                    : item.display_name.split(',').slice(1, 3).join(',').trim();
+                    : item.address;
 
                   return (
                     <TouchableOpacity
@@ -461,166 +450,3 @@ const styles = StyleSheet.create({
   emptyText: { fontWeight: '700', fontSize: 14, textAlign: 'center' },
   emptyHint: { fontWeight: '500', fontSize: 12, textAlign: 'center' },
 });
-
-// import React, { useState, useCallback, useRef } from 'react';
-// import {
-//   View, Text, TextInput, TouchableOpacity, FlatList,
-//   StyleSheet, ActivityIndicator
-// } from 'react-native';
-// import { Ionicons } from '@expo/vector-icons';
-// import { Colors, Spacing, Radius } from '../types/theme';
-// import { Location } from '../types/api';
-// import * as ExpoLocation from 'expo-location';
-
-// const OSM_URL = 'https://nominatim.openstreetmap.org';
-
-// const formatAddress = (addressObj: any): string => {
-//   if (!addressObj) return '';
-//   const road = addressObj.road || addressObj.pedestrian || addressObj.highway;
-//   const neighborhood = addressObj.suburb || addressObj.neighbourhood || addressObj.city_district;
-//   const city = addressObj.city || addressObj.town || addressObj.village;
-//   const parts: string[] = [];
-//   if (road) parts.push(road);
-//   if (neighborhood) parts.push(neighborhood);
-//   if (city && city !== neighborhood) parts.push(city);
-//   return parts.length > 0 ? parts.join(', ') : 'Ma position';
-// };
-
-// interface Props {
-//   placeholder: string;
-//   value: string;
-//   onSelect: (loc: Location) => void;
-//   icon?: string;
-//   showGPS?: boolean;
-//   Colors: typeof Colors;
-// }
-
-// export function LocationSearch({ placeholder, value, onSelect, icon = 'navigate', showGPS = false, Colors }: Props) {
-//   const [query, setQuery] = useState(value);
-//   const [suggestions, setSuggestions] = useState<any[]>([]);
-//   const [loading, setLoading] = useState(false);
-//   const [locating, setLocating] = useState(false);
-//   const [focused, setFocused] = useState(false);
-//   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-//   const search = useCallback((q: string) => {
-//     setQuery(q);
-//     if (debounceRef.current) clearTimeout(debounceRef.current);
-//     if (!q || q.length < 3) { setSuggestions([]); return; }
-//     debounceRef.current = setTimeout(async () => {
-//       setLoading(true);
-//       try {
-//         const res = await fetch(
-//           `${OSM_URL}/search?format=json&q=${encodeURIComponent(q)}&countrycodes=cm&limit=5&addressdetails=1&accept-language=fr`
-//         );
-//         const data = await res.json();
-//         setSuggestions(data);
-//       } catch { setSuggestions([]); }
-//       finally { setLoading(false); }
-//     }, 600);
-//   }, []);
-
-//   const handleSelect = (item: any) => {
-//     const name = formatAddress(item.address) || item.display_name.split(',')[0];
-//     setQuery(name);
-//     setSuggestions([]);
-//     setFocused(false);
-//     onSelect({ name, lat: parseFloat(item.lat), lon: parseFloat(item.lon) });
-//   };
-
-//   const useGPS = async () => {
-//     const { status } = await ExpoLocation.requestForegroundPermissionsAsync();
-//     if (status !== 'granted') return;
-//     setLocating(true);
-//     try {
-//       const pos = await ExpoLocation.getCurrentPositionAsync({ accuracy: ExpoLocation.Accuracy.High });
-//       const res = await fetch(
-//         `${OSM_URL}/reverse?format=json&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}&zoom=18&addressdetails=1&accept-language=fr`
-//       );
-//       const data = await res.json();
-//       const name = formatAddress(data.address) || 'Ma position';
-//       setQuery(name);
-//       setSuggestions([]);
-//       onSelect({ name, lat: pos.coords.latitude, lon: pos.coords.longitude });
-//     } catch { /* ignore */ }
-//     finally { setLocating(false); }
-//   };
-
-//   return (
-//     <View style={{ overflow: 'visible' }}>
-//       <View style={[styles.row, { backgroundColor: Colors.input, borderColor: focused ? Colors.orange : Colors.inputBorder }]}>
-//         <Ionicons name={icon as any} size={18} color={focused ? Colors.orange : Colors.textMuted} style={styles.icon} />
-//         <TextInput
-//           style={[styles.input, { color: Colors.text }]}
-//           placeholder={placeholder}
-//           placeholderTextColor={Colors.textMuted}
-//           value={query}
-//           onChangeText={search}
-//           onFocus={() => setFocused(true)}
-//           onBlur={() => setTimeout(() => { setFocused(false); setSuggestions([]); }, 250)}
-//           autoCorrect={false}
-//           autoCapitalize="none"
-//           blurOnSubmit={false}
-//         />
-//         {(loading || locating) && <ActivityIndicator size="small" color={Colors.orange} style={styles.loader} />}
-//         {showGPS && !loading && !locating && (
-//           <TouchableOpacity onPress={useGPS} style={styles.gpsBtn}>
-//             <Ionicons name="locate" size={18} color={Colors.orange} />
-//           </TouchableOpacity>
-//         )}
-//       </View>
-
-//       {focused && suggestions.length > 0 && (
-//         <View style={[styles.dropdown, { backgroundColor: Colors.card, borderColor: Colors.cardBorder }]}>
-//           <FlatList
-//             data={suggestions}
-//             keyExtractor={(_, i) => String(i)}
-//             scrollEnabled={false}
-//             keyboardShouldPersistTaps="always"
-//             renderItem={({ item }) => (
-//               <TouchableOpacity
-//                 style={[styles.resultItem, { borderBottomColor: Colors.darkBorder }]}
-//                 onPress={() => handleSelect(item)}
-//               >
-//                 <Ionicons name="location" size={14} color={Colors.orange} style={{ marginTop: 2 }} />
-//                 <View style={{ flex: 1 }}>
-//                   <Text style={[styles.resultName, { color: Colors.text }]} numberOfLines={1}>
-//                     {item.display_name.split(',')[0]}
-//                   </Text>
-//                   <Text style={[styles.resultSub, { color: Colors.textMuted }]} numberOfLines={1}>
-//                     {item.display_name.split(',').slice(1, 3).join(',')}
-//                   </Text>
-//                 </View>
-//               </TouchableOpacity>
-//             )}
-//           />
-//         </View>
-//       )}
-//     </View>
-//   );
-// }
-
-// const styles = StyleSheet.create({
-//   row: {
-//     flexDirection: 'row', alignItems: 'center',
-//     borderRadius: Radius.md, borderWidth: 1,
-//     paddingHorizontal: Spacing.md,
-//   },
-//   icon: { marginRight: 8 },
-//   input: { flex: 1, fontWeight: '700', fontSize: 14, paddingVertical: 14 },
-//   loader: { marginRight: 8 },
-//   gpsBtn: { padding: 6 },
-//   dropdown: {
-//     position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 9999,
-//     borderRadius: Radius.md, marginTop: 4,
-//     borderWidth: 1,
-//     shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, elevation: 50,
-//   },
-//   resultItem: {
-//     flexDirection: 'row', alignItems: 'flex-start', gap: 8,
-//     paddingHorizontal: Spacing.md, paddingVertical: 12,
-//     borderBottomWidth: 1,
-//   },
-//   resultName: { fontWeight: '700', fontSize: 13 },
-//   resultSub: { fontWeight: '600', fontSize: 11, marginTop: 2 },
-// });

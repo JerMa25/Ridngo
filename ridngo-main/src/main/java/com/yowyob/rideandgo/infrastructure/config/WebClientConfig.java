@@ -5,6 +5,7 @@ import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.Aut
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.FareCalculatorClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.KernelOAuthApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.KernelOrganizationApiClient;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.MapApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.NotificationApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.PaymentApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.SyndicateApiClient;
@@ -204,6 +205,44 @@ public class WebClientConfig {
                 .build();
         WebClientAdapter adapter = WebClientAdapter.create(webClient);
         return HttpServiceProxyFactory.builderFor(adapter).build().createClient(VehicleApiClient.class);
+    }
+
+    /**
+     * Yowyob Maps (map.yowyob.com) : identifiants de l'application, plus le jeton de l'utilisateur quand il y en
+     * a un (les tuiles sont chargées sans). Délais courts : une tuile ou une suggestion en retard ne sert plus.
+     * Pas de wiretap : il viderait chaque tuile binaire dans les traces.
+     */
+    @Bean("mapRawWebClient")
+    public WebClient mapRawWebClient(WebClient.Builder builder,
+            @Value("${application.map.url:https://map.yowyob.com}") String url) {
+        HttpClient mapHttpClient = HttpClient.create()
+                .option(io.netty.channel.ChannelOption.CONNECT_TIMEOUT_MILLIS, 5_000)
+                .responseTimeout(java.time.Duration.ofSeconds(12));
+        return builder
+                .baseUrl(url)
+                .clientConnector(new ReactorClientHttpConnector(mapHttpClient))
+                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(4 * 1024 * 1024))
+                .filter(kernelAuthFilter())
+                .filter(userBearerIfAny())
+                .build();
+    }
+
+    /** Jeton de l'utilisateur connecté s'il y en a un, sinon la requête part telle quelle (sans alerte). */
+    private ExchangeFilterFunction userBearerIfAny() {
+        return (request, next) -> ReactiveSecurityContextHolder.getContext()
+                .mapNotNull(ctx -> ctx.getAuthentication())
+                .mapNotNull(auth -> auth.getCredentials() instanceof String token && !token.isBlank()
+                        ? ClientRequest.from(request).headers(h -> h.setBearerAuth(token)).build()
+                        : null)
+                .defaultIfEmpty(request)
+                .flatMap(next::exchange);
+    }
+
+    @Bean
+    public MapApiClient mapApiClient(
+            @org.springframework.beans.factory.annotation.Qualifier("mapRawWebClient") WebClient mapRawWebClient) {
+        WebClientAdapter adapter = WebClientAdapter.create(mapRawWebClient);
+        return HttpServiceProxyFactory.builderFor(adapter).build().createClient(MapApiClient.class);
     }
 
     /**

@@ -8,7 +8,7 @@ import { useTheme } from '../../src/context/ThemeContext';
 import { rideService } from '../../src/services/rideService';
 import { Spacing } from '../../src/types/theme';
 import { tr } from '../../src/i18n';
-import { mapSource, DARK_TILE_LAYER, MAP_ATTRIBUTION_CSS } from '../../src/services/mapTiles';
+import { mapSource, mapTileLayer, MAP_ATTRIBUTION_CSS } from '../../src/services/mapTiles';
 
 export default function DriverHeatmapScreen() {
   const { Colors } = useTheme();
@@ -51,7 +51,7 @@ export default function DriverHeatmapScreen() {
         <div id="map"></div>
         <script>
           var map = L.map('map', {zoomControl: false, attributionControl: false}).setView(${mapCenter}, 13);
-          ${DARK_TILE_LAYER}
+          ${mapTileLayer()}
           
           var points = ${pointsJS};
           if(points.length > 1) {

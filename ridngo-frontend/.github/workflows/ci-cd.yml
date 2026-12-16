@@ -23,5 +23,4 @@ jobs:
 
       NEXT_PUBLIC_API_BASE_URL: https://ridngo-dev.yowyob.com/ride-api
       NEXT_PUBLIC_VEHICLE_API_BASE_URL: https://traefikdev.yowyob.com/vehicule
-      NEXT_PUBLIC_OSM_BASE_URL: https://nominatim.openstreetmap.org
       NEXT_PUBLIC_COMPLIANCE_URL: https://ugate-dev.yowyob.com/compliance

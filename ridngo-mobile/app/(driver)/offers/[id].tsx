@@ -33,7 +33,7 @@ import { driverService } from '../../../src/services/userService';
 import { Spacing, Radius } from '../../../src/types/theme';
 import { OfferResponse, RideResponse } from '../../../src/types/api';
 import { tr } from '../../../src/i18n';
-import { mapSource, OSM_TILE_LAYER, MAP_ATTRIBUTION_CSS } from '../../../src/services/mapTiles';
+import { mapSource, mapTileLayer, MAP_ATTRIBUTION_CSS } from '../../../src/services/mapTiles';
 
 const { height: SCREEN_H } = Dimensions.get('window');
 const MAP_HEIGHT = SCREEN_H * 0.38;
@@ -43,6 +43,8 @@ type OfferState = 'PENDING' | 'BID_RECEIVED' | 'DRIVER_SELECTED' | 'VALIDATED' |
 type ViewState = 'idle' | 'applied' | 'selected' | 'confirmed' | 'error';
 
 // ─── Carte OSM inline ─────────────────────────────────────────────────────────
+import { getYowyobRouteUrl } from '../../../src/services/mapService';
+
 function buildMapHTML(
   startLat?: number, startLon?: number,
   endLat?: number,   endLon?: number,
@@ -61,13 +63,19 @@ function buildMapHTML(
     ? `map.fitBounds([[${startLat},${startLon}],[${endLat},${endLon}]], { padding: [40,40] });`
     : `map.setView([${startLat},${startLon}], 14);`;
 
-  // Tracé OSRM si possible (fallback: ligne droite)
-  const osrmFetch = hasEnd ? `
-fetch('https://router.project-osrm.org/route/v1/driving/${startLon},${startLat};${endLon},${endLat}?overview=full&geometries=geojson')
+  // Tracé Yowyob Maps (passerelle RidnGo) ; ligne droite en pointillés si la carte ne peut pas le calculer
+  const routeFetch = hasEnd ? `
+fetch('${getYowyobRouteUrl()}', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ waypoints: [{ lat: ${startLat}, lon: ${startLon} }, { lat: ${endLat}, lon: ${endLon} }], mode: 'CAR' })
+})
   .then(r => r.json())
   .then(d => {
-    if (d.routes && d.routes[0]) {
-      L.geoJSON(d.routes[0].geometry, { style: { color: '#FF8C00', weight: 5, opacity: 0.9 } }).addTo(map);
+    var r0 = d && d.routes && d.routes[0];
+    if (r0 && Array.isArray(r0.corridorPoints) && r0.corridorPoints.length >= 2) {
+      var pts = r0.corridorPoints.map(function(p) { return [p.latitude, p.longitude]; });
+      L.polyline(pts, { color: '#FF8C00', weight: 5, opacity: 0.9 }).addTo(map);
     } else {
       L.polyline([[${startLat},${startLon}],[${endLat},${endLon}]], { color:'#FF8C00', weight:4, dashArray:'8,6' }).addTo(map);
     }
@@ -84,7 +92,7 @@ fetch('https://router.project-osrm.org/route/v1/driving/${startLon},${startLat};
 <style>${MAP_ATTRIBUTION_CSS}html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style>
 </head><body><div id="map"></div><script>
 var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${centerLat},${centerLon}],12);
-${OSM_TILE_LAYER}
+${mapTileLayer()}
 
 var startIcon = L.divIcon({
   html:'<div style="width:14px;height:14px;border-radius:50%;background:#FF8C00;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',
@@ -97,7 +105,7 @@ var destIcon = L.divIcon({
 
 L.marker([${startLat},${startLon}],{icon:startIcon}).addTo(map).bindPopup('Départ');
 ${endMarker}
-${osrmFetch}
+${routeFetch}
 ${fitBounds}
 </script></body></html>`;
 }
