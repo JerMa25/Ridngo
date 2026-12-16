@@ -1,5 +1,6 @@
 package com.yowyob.rideandgo.application.service;
 
+import com.yowyob.rideandgo.application.utils.Background;
 import com.yowyob.rideandgo.application.utils.Utils;
 import com.yowyob.rideandgo.domain.model.Driver;
 import com.yowyob.rideandgo.domain.model.Notification;
@@ -46,11 +47,8 @@ public class AdminService {
         return driverRepositoryPort.validateProfile(driverId)
                 .flatMap(driver -> {
                     log.info("👮 Admin validated driver {}", driverId);
-                    
-                    // Notification au chauffeur (Async)
-                    notifyDriverValidation(driverId).subscribe();
-                    
-                    return Mono.just(driver);
+                    // Notification au chauffeur en tâche de fond, au nom de l'admin (son token + son organisation)
+                    return Background.run(notifyDriverValidation(driverId)).thenReturn(driver);
                 });
     }
 

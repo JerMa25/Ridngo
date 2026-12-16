@@ -12,18 +12,12 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import java.util.Collections;
 import java.util.UUID;
-import com.yowyob.rideandgo.domain.model.Role;
-import com.yowyob.rideandgo.domain.model.enums.RoleType;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 @Slf4j
 @RequiredArgsConstructor
 public class RemoteUserAdapter implements ExternalUserPort {
 
     private final AuthApiClient client;
-    private final String tenantId;
-    private final String organizationId;
     private final org.springframework.data.redis.core.ReactiveRedisTemplate<String, Object> redis;
 
     private static final String PHOTO_KEY_PREFIX = "profile-photo:";
@@ -102,63 +96,6 @@ public class RemoteUserAdapter implements ExternalUserPort {
     // ─── WRITE ─────────────────────────────────────────────────────────────────
 
     /**
-     * Assigne un rôle RBAC via Kernel Core.
-     * POST /api/administration/users/{userId}/roles
-     * Le scopeType est TENANT par défaut (pas d'organisation scoped pour Ridngo).
-     */
-    @Override
-    public Mono<Void> addRole(UUID userId, String roleName) {
-        log.info("🌍 Kernel : ADD ROLE '{}' pour user {}", roleName, userId);
-
-        return client.getRoles()
-                .flatMap(envelope -> {
-                    AuthApiClient.KernelRoleDto kernelRole = (envelope != null && envelope.data() != null)
-                            ? envelope.data().stream()
-                                    .filter(r -> roleName.equalsIgnoreCase(r.code())
-                                            || roleName.equalsIgnoreCase(r.name()))
-                                    .findFirst()
-                                    .orElse(null)
-                            : null;
-
-                    if (kernelRole == null) {
-                        log.error("❌ Rôle '{}' introuvable dans le catalogue Kernel du tenant {} — "
-                                + "à créer via POST /api/administration/roles.", roleName, tenantId);
-                        return Mono.error(new RuntimeException(
-                                "Le rôle '" + roleName + "' n'existe pas dans le catalogue Kernel de ce tenant."));
-                    }
-
-                    AuthApiClient.KernelAssignRoleRequest request = AuthApiClient.KernelAssignRoleRequest
-                            .forRole(kernelRole, organizationId);
-
-                    return client.assignRole(userId.toString(), organizationId, request);
-                })
-                // attribuer un rôle exige des droits d'admin : sans contexte utilisateur, addBearerToken()
-                // utilise le compte de service (le token du chauffeur reçoit 403 ACCESS_DENIED)
-                .contextWrite(org.springframework.security.core.context.ReactiveSecurityContextHolder.clearContext())
-                .onErrorResume(WebClientResponseException.class, ex -> {
-                    log.error("❌ addRole '{}' pour {} : {} — {}",
-                            roleName, userId, ex.getStatusCode(), ex.getResponseBodyAsString());
-                    return Mono.error(new RuntimeException("Impossible d'assigner le rôle à distance."));
-                });
-    }
-
-    /**
-     * Retire un rôle RBAC. Le Kernel Core exige l'assignmentId.
-     * Ici on passe roleName comme assignmentId (workaround — à préciser
-     * si le Kernel expose un endpoint de lookup des assignments).
-     */
-    @Override
-    public Mono<Void> removeRole(UUID userId, String roleName) {
-        log.info("🌍 Kernel : REMOVE ROLE '{}' pour user {}", roleName, userId);
-        return client.removeRole(userId.toString(), roleName)
-                .onErrorResume(WebClientResponseException.class, ex -> {
-                    log.error("❌ removeRole '{}' pour {} : {} — {}",
-                            roleName, userId, ex.getStatusCode(), ex.getResponseBodyAsString());
-                    return Mono.error(new RuntimeException("Impossible de retirer le rôle à distance."));
-                });
-    }
-
-    /**
      * Mise à jour de l'identité self-service.
      * PUT /api/actors/me/identity
      */
@@ -180,7 +117,7 @@ public class RemoteUserAdapter implements ExternalUserPort {
                     }
                 }, "PROFILE_PHOTO", true)
                         .mapNotNull(env -> env == null || env.data() == null ? null : env.data().id())
-                        // Copie servie à <img> : le compte de service n'a pas forcément files:read sur le Kernel
+                        // Copie servie à <img> : un tiers (passager, admin) n'a pas files:read sur le fichier d'un autre
                         // "type|base64" : une Map.of (classe finale) n'était pas relisible par le template Redis typé
                         .flatMap(fileId -> redis.opsForValue().set(PHOTO_KEY_PREFIX + fileId,
                                 contentType + "|" + java.util.Base64.getEncoder().encodeToString(bytes)).thenReturn(fileId)))
@@ -204,7 +141,7 @@ public class RemoteUserAdapter implements ExternalUserPort {
                 .map(res -> new FileContent(res.getBody(), res.getHeaders().getContentType() == null
                         ? "image/jpeg" : res.getHeaders().getContentType().toString()))
                 .onErrorResume(WebClientResponseException.class, ex -> {
-                    log.warn("⚠️ Photo {} illisible côté Kernel ({}) — ajouter files:read au compte de service.",
+                    log.warn("⚠️ Photo {} illisible côté Kernel ({}) pour l'utilisateur courant.",
                             fileId, ex.getStatusCode());
                     return Mono.empty();
                 });
@@ -245,22 +182,12 @@ public class RemoteUserAdapter implements ExternalUserPort {
 
     // ─── MAPPER ────────────────────────────────────────────────────────────────
 
+    /**
+     * Les rôles RidnGo ne viennent jamais du Kernel (ils vivent dans la base RidnGo) : un rôle Kernel nommé
+     * comme un rôle RidnGo, créé par n'importe quel propriétaire d'organisation, ne doit rien accorder ici.
+     * Un ensemble vide laisse UserRepositoryPort.save() conserver les rôles locaux.
+     */
     private User mapToDomain(AuthApiClient.KernelUserDetail dto) {
-        // Même normalisation que côté login (RemoteAuthAdapter) : le Kernel préfixe
-        // avec "ROLE_" et ajoute un suffixe "#SCOPE" sur les rôles.
-        Set<Role> roles = dto.roles() != null ? dto.roles().stream()
-                .map(RemoteUserAdapter::normalizeRoleAuthority)
-                .filter(roleStr -> {
-                    try {
-                        RoleType.valueOf(roleStr);
-                        return true;
-                    } catch (IllegalArgumentException e) {
-                        return false;
-                    }
-                })
-                .map(roleStr -> Role.builder().type(RoleType.valueOf(roleStr)).build())
-                .collect(Collectors.toSet()) : Collections.emptySet();
-
         String name = dto.username() != null ? dto.username()
                 : (dto.email() != null ? dto.email() : "unknown");
 
@@ -271,26 +198,8 @@ public class RemoteUserAdapter implements ExternalUserPort {
                 .lastName(dto.lastName())
                 .email(dto.email())
                 .telephone(dto.phoneNumber())
-                .roles(roles)
+                .roles(Collections.emptySet())
                 .directPermissions(Collections.emptySet())
                 .build();
-    }
-
-    /**
-     * Retire le préfixe "ROLE_" et le suffixe "#SCOPE" (ex.
-     * "ROLE_RIDE_AND_GO_DRIVER#TENANT" -&gt; "RIDE_AND_GO_DRIVER").
-     */
-    private static String normalizeRoleAuthority(String authority) {
-        if (authority == null)
-            return null;
-        String normalized = authority;
-        int hashIdx = normalized.indexOf('#');
-        if (hashIdx >= 0) {
-            normalized = normalized.substring(0, hashIdx);
-        }
-        if (normalized.startsWith("ROLE_")) {
-            normalized = normalized.substring("ROLE_".length());
-        }
-        return normalized;
     }
 }

@@ -13,7 +13,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://traefikdev.yowyob.com/ridngo",
+        "EXPO_PUBLIC_API_URL": "https://ridngo-dev.yowyob.com/ride-api",
         "EXPO_PUBLIC_VEHICLE_API_URL": "https://traefikdev.yowyob.com/vehicule"
       }
     },
@@ -24,7 +24,7 @@
         "gradleCommand": ":app:assembleRelease"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://traefikdev.yowyob.com/ridngo",
+        "EXPO_PUBLIC_API_URL": "https://ridngo-dev.yowyob.com/ride-api",
         "EXPO_PUBLIC_VEHICLE_API_URL": "https://traefikdev.yowyob.com/vehicule"
       }
     },
@@ -33,7 +33,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://traefikdev.yowyob.com/ridngo",
+        "EXPO_PUBLIC_API_URL": "https://ridngo-dev.yowyob.com/ride-api",
         "EXPO_PUBLIC_VEHICLE_API_URL": "https://traefikdev.yowyob.com/vehicule"
       }
     }

@@ -2,7 +2,9 @@ package com.yowyob.rideandgo.infrastructure.adapters.inbound.rest;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yowyob.rideandgo.application.service.KernelSpaceService;
 import com.yowyob.rideandgo.application.service.UserService;
+import com.yowyob.rideandgo.domain.model.KernelSpace;
 import com.yowyob.rideandgo.domain.model.User;
 import com.yowyob.rideandgo.domain.model.Vehicle;
 import com.yowyob.rideandgo.domain.ports.in.UserUseCases;
@@ -37,6 +39,7 @@ public class UserController {
     private final UserMapper userMapper;
     private final UserService userService;
     private final ObjectMapper objectMapper;
+    private final KernelSpaceService kernelSpaceService;
 
     // --- GESTION ADMIN ---
 
@@ -131,6 +134,32 @@ public class UserController {
     public Mono<FullDriverProfileResponse> getFullDriverProfile() {
         return getCurrentUserId()
                 .flatMap(userService::getMyFullDriverProfile);
+    }
+
+    // --- ESPACE YOWYOB (business actor + organisation freelance + agence Kernel) ---
+
+    @GetMapping("/me/kernel-space")
+    @Operation(summary = "État de mon espace Yowyob", description = "Business actor, organisation freelance et agence Kernel créés à ma première connexion.")
+    public Mono<KernelSpaceResponse> getMyKernelSpace() {
+        return getCurrentUserId()
+                .flatMap(kernelSpaceService::getSpace)
+                .map(KernelSpaceResponse::of);
+    }
+
+    @PostMapping("/me/kernel-space")
+    @Operation(summary = "Finaliser mon espace Yowyob", description = "Relance, avec mon token, les étapes restantes (après une validation Yowyob par exemple). Rafraîchir ensuite la session pour obtenir les nouveaux droits.")
+    public Mono<KernelSpaceResponse> retryMyKernelSpace() {
+        return getCurrentUserId()
+                .flatMap(kernelSpaceService::ensureSpace)
+                .map(KernelSpaceResponse::of);
+    }
+
+    public record KernelSpaceResponse(String status, boolean ready, String message, UUID businessActorId,
+            UUID organizationId, UUID agencyId) {
+        static KernelSpaceResponse of(KernelSpace space) {
+            return new KernelSpaceResponse(space.status().name(), space.isReady(), space.explain(),
+                    space.businessActorId(), space.organizationId(), space.agencyId());
+        }
     }
 
     // --- LECTURE STANDARD ---

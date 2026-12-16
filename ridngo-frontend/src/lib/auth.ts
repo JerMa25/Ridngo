@@ -1,71 +1,43 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import api from './api-client';
-import { AuthResponse, UserRole } from '@/types/api';
+import { AuthResponse } from '@/types/api';
 import { handleApiError } from '@/utils/error-handler';
 import { clearOfflineCache } from '@/components/providers/QueryProvider';
 import { homeFor } from '@/components/layout/RouteGuard';
+import { clearSession } from '@/lib/session';
 import { tr } from '@/lib/i18n';
 
-export type AuthResult =
-  | { success: true; redirectUrl: string }
-  | { success: true; mfa: { mfaToken: string; channel: string } }
-  | { success: true; verifyEmail: true }
-  | { success: false; message: string };
+export type AuthResult = { success: true; redirectUrl: string } | { success: false; message: string };
 
-/** Connexion Kernel : session directe, ou 202 CONFIRM_MFA (code envoyé par le Kernel). */
-export const login = async (principal: string, password: string): Promise<AuthResult> => {
+/**
+ * Retour de Yowyob One ID : le serveur Ride&Go échange le code (avec sa clé et le vérificateur PKCE), crée le
+ * compte Ride&Go au premier passage avec le rôle choisi avant l'inscription, puis la session s'ouvre ici.
+ */
+export const completeSso = async (code: string, state: string): Promise<AuthResult> => {
   try {
-    const res = await api.post('/api/v1/auth/login', { principal, password });
-    if (res.status === 202 && res.data?.nextStep === 'CONFIRM_MFA') {
-      return { success: true, mfa: { mfaToken: res.data.mfaToken, channel: res.data.channel } };
-    }
+    const res = await api.post<AuthResponse>('/api/v1/auth/sso/callback', { code, state });
     return await finalizeSession(res.data);
   } catch (error: any) {
     return { success: false, message: handleApiError(error, 'auth') };
   }
 };
 
-export const confirmMfa = async (mfaToken: string, code: string): Promise<AuthResult> => {
+/**
+ * Déconnexion : session Kernel révoquée, session locale vidée, puis fermeture de la session Yowyob One ID
+ * (sinon le prochain clic sur « Connexion » reconnecterait la personne sans rien lui demander).
+ */
+export const logout = async (): Promise<void> => {
+  let target = '/';
   try {
-    const res = await api.post<AuthResponse>('/api/v1/auth/login/mfa', { mfaToken, code: code.trim() });
-    return await finalizeSession(res.data);
-  } catch (error: any) {
-    return { success: false, message: handleApiError(error, 'auth') };
-  }
-};
-
-export const resendVerification = async (principal: string): Promise<void> => {
-  await api.post('/api/v1/auth/email-verification/resend', { principal });
-};
-
-export const getCaptcha = async (): Promise<{ captchaToken: string; prompt: string }> =>
-  (await api.post('/api/v1/auth/captcha')).data;
-
-export const register = async (data: any, requestedRole: UserRole = 'RIDE_AND_GO_PASSENGER'): Promise<AuthResult> => {
-  try {
-    const registerDto = {
-      username: data.username,
-      password: data.password,
-      email: data.email,
-      phone: data.phone,
-      firstName: data.firstName,
-      lastName: data.lastName,
-      roles: [requestedRole],
-      captchaToken: data.captchaToken,
-      captchaAnswer: data.captchaAnswer,
-    };
-    const formData = new FormData();
-    formData.append('data', new Blob([JSON.stringify(registerDto)], { type: 'application/json' }));
-
-    const res = await api.post<AuthResponse>('/api/v1/auth/register', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+    const res = await api.post<{ logoutUrl?: string }>('/api/v1/auth/logout', {
+      refreshToken: localStorage.getItem('refreshToken'),
+      returnTo: `${window.location.origin}/`,
     });
-    // Compte LOCAL créé mais email à confirmer avant toute connexion (mode strict Kernel)
-    if (!res.data?.accessToken) return { success: true, verifyEmail: true };
-    return await finalizeSession(res.data);
-  } catch (error: any) {
-    return { success: false, message: handleApiError(error, 'auth') };
-  }
+    if (res.data?.logoutUrl) target = res.data.logoutUrl;
+  } catch { /* Kernel injoignable : la session locale est fermée quand même */ }
+  clearSession();
+  await clearOfflineCache();
+  window.location.href = target;
 };
 
 const finalizeSession = async (authData: AuthResponse): Promise<AuthResult> => {

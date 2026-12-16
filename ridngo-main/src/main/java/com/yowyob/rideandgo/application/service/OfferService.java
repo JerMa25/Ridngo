@@ -1,6 +1,7 @@
 package com.yowyob.rideandgo.application.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yowyob.rideandgo.application.utils.Background;
 import com.yowyob.rideandgo.application.utils.Utils;
 import com.yowyob.rideandgo.domain.exception.OfferNotFoundException;
 import com.yowyob.rideandgo.domain.exception.OfferStatutNotMatchException;
@@ -114,11 +115,8 @@ public class OfferService implements
 
                     // On utilise updateOfferState pour la cohérence DB/Redis Geo
                     return updateOfferState(offer, OfferState.PENDING)
-                            .flatMap(saved -> {
-                                // Lancement asynchrone du matching
-                                this.notifyNearbyDrivers(saved).subscribe();
-                                return Mono.just(saved);
-                            });
+                            // Matching en tâche de fond, au nom du passager (son token + son organisation Kernel)
+                            .flatMap(saved -> Background.run(this.notifyNearbyDrivers(saved)).thenReturn(saved));
                 });
     }
 
@@ -339,16 +337,13 @@ public class OfferService implements
 
                             // Mise à jour de l'état vers BID_RECEIVED
                             return updateOfferState(offer.withBids(currentBids), OfferState.BID_RECEIVED)
-                                    .flatMap(saved -> {
-                                        saveAndDispatch(
-                                                saved.passengerId(),
-                                                tmplDriverApplied,
-                                                "Nouvelle candidature",
-                                                driverUser.name() + " a postulé pour votre course.",
-                                                Map.of("driverName", driverUser.name(), "offerId", offerId.toString()))
-                                                .subscribe();
-                                        return Mono.just(saved);
-                                    });
+                                    .flatMap(saved -> Background.run(saveAndDispatch(
+                                            saved.passengerId(),
+                                            tmplDriverApplied,
+                                            "Nouvelle candidature",
+                                            driverUser.name() + " a postulé pour votre course.",
+                                            Map.of("driverName", driverUser.name(), "offerId", offerId.toString())))
+                                            .thenReturn(saved));
                         }));
     }
 
@@ -414,16 +409,13 @@ public class OfferService implements
                     Offer updated = offer.withDriverSelected(driverId);
                     return repository.save(updated)
                             .flatMap(saved -> cache.saveInCache(saved).thenReturn(saved))
-                            .flatMap(saved -> {
-                                saveAndDispatch(
-                                        driverId,
-                                        tmplDriverSelected,
-                                        "Course obtenue !",
-                                        "Le client vous a sélectionné pour la course.",
-                                        Map.of("offerId", offerId.toString(), "price", String.valueOf(offer.price())))
-                                        .subscribe();
-                                return Mono.just(saved);
-                            });
+                            .flatMap(saved -> Background.run(saveAndDispatch(
+                                    driverId,
+                                    tmplDriverSelected,
+                                    "Course obtenue !",
+                                    "Le client vous a sélectionné pour la course.",
+                                    Map.of("offerId", offerId.toString(), "price", String.valueOf(offer.price()))))
+                                    .thenReturn(saved));
                 });
     }
 
@@ -514,14 +506,13 @@ public class OfferService implements
                     return rideRepositoryPort.save(ride)
                             .flatMap(savedRide -> {
                                 log.info("🚀 Ride created: {}", savedRide.id());
-                                saveAndDispatch(
+                                return Background.run(saveAndDispatch(
                                         offer.passengerId(),
                                         tmplRideConfirmed,
                                         "Chauffeur en route",
                                         "Votre chauffeur a confirmé et arrive.",
-                                        Map.of("rideId", savedRide.id().toString(), "driverId", driverId.toString()))
-                                        .subscribe();
-                                return Mono.just(savedRide);
+                                        Map.of("rideId", savedRide.id().toString(), "driverId", driverId.toString())))
+                                        .thenReturn(savedRide);
                             });
                 });
     }
@@ -538,17 +529,14 @@ public class OfferService implements
                     }
 
                     return updateOfferState(offer, OfferState.CANCELLED)
-                            .flatMap(saved -> {
-                                if (offer.selectedDriverId() != null) {
-                                    saveAndDispatch(
+                            .flatMap(saved -> offer.selectedDriverId() == null ? Mono.just(saved)
+                                    : Background.run(saveAndDispatch(
                                             offer.selectedDriverId(),
                                             tmplRideCancelled,
                                             "Course annulée",
                                             "Le client a annulé la course.",
-                                            Map.of("offerId", offerId.toString())).subscribe();
-                                }
-                                return Mono.just(saved);
-                            });
+                                            Map.of("offerId", offerId.toString())))
+                                            .thenReturn(saved));
                 });
     }
 

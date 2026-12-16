@@ -1,100 +1,30 @@
 import { KEYCHAIN } from './api';
 import * as SecureStore from 'expo-secure-store';
 import api from './api';
-import { AuthResponse, UserObj, UserRole } from '../types/api';
+import { AuthResponse, UserObj } from '../types/api';
+import { forceNextLogin, signInWithYowyob, SsoOutcome, SsoRole } from './sso';
 import { tr } from '../i18n';
 
-export type AuthResult = {
-  success: boolean; role?: string; message?: string;
-  mfa?: { mfaToken: string; channel: string }; verifyEmail?: boolean;
-};
-
-// Spring ProblemDetail met le message dans `detail` ; sans réponse, message lisible plutôt que celui d'axios
-const errorMessage = (error: any, fallback: string) => {
-  if (error.response) return error.response.data?.detail || error.response.data?.message || fallback;
-  if (error.code === 'ECONNABORTED') return tr("Le serveur met trop de temps à répondre. Réessayez dans un instant.");
-  if (error.isOffline) return tr("Impossible de joindre le serveur Ride&Go. Vérifiez que le téléphone est sur le même Wi-Fi.");
-  return error.message || fallback;
-};
+export type AuthResult = { success: boolean; role?: string; message?: string; cancelled?: boolean };
 
 export const authService = {
-  /** Connexion Kernel : session directe, ou 202 CONFIRM_MFA (code envoyé par email/SMS). */
-  login: async (identifier: string, password: string): Promise<AuthResult> => {
-    try {
-      const response = await api.post('/api/v1/auth/login', { principal: identifier, password });
-      if (response.status === 202 && response.data?.nextStep === 'CONFIRM_MFA') {
-        return { success: false, mfa: { mfaToken: response.data.mfaToken, channel: response.data.channel } };
-      }
-      return await finalizeSession(response.data);
-    } catch (error: any) {
-      return { success: false, message: errorMessage(error, "Identifiants invalides") };
-    }
-  },
+  /**
+   * Connexion (ou inscription avec le rôle choisi) par Yowyob One ID, puis ouverture de la session Ride&Go.
+   * cancelled : la personne a fermé la fenêtre Yowyob, rien à signaler.
+   */
+  signIn: async (opts: { create?: boolean; role?: SsoRole } = {}): Promise<AuthResult> =>
+    openSession(await signInWithYowyob(opts)),
 
-  confirmMfa: async (mfaToken: string, code: string): Promise<AuthResult> => {
-    try {
-      const response = await api.post<AuthResponse>('/api/v1/auth/login/mfa', { mfaToken, code: code.trim() });
-      return await finalizeSession(response.data);
-    } catch (error: any) {
-      return { success: false, message: errorMessage(error, "Code de vérification incorrect.") };
-    }
-  },
+  /** Ouvre la session à partir d'un retour Yowyob déjà échangé (écran auth/callback). */
+  openSession: (outcome: SsoOutcome): Promise<AuthResult> => openSession(outcome),
 
-  resendVerification: async (principal: string): Promise<void> => {
-    await api.post('/api/v1/auth/email-verification/resend', { principal });
-  },
-
-  getCaptcha: async (): Promise<{ captchaToken: string; prompt: string }> =>
-    (await api.post('/api/v1/auth/captcha')).data,
-
-  register: async (data: {
-    username: string; password: string; email: string; phone: string;
-    firstName: string; lastName: string; role: UserRole; photo?: any;
-    captchaToken?: string; captchaAnswer?: string;
-  }): Promise<AuthResult> => {
-    try {
-      const formData = new FormData();
-
-      const registerDto = {
-        username: data.username,
-        password: data.password,
-        email: data.email,
-        phone: data.phone,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        roles: [data.role],
-        captchaToken: data.captchaToken,
-        captchaAnswer: data.captchaAnswer,
-      };
-
-      formData.append('data', {
-        string: JSON.stringify(registerDto),
-        type: 'application/json',
-      } as any);
-
-      if (data.photo) {
-        const mimeType = data.photo.mimeType || data.photo.type || 'image/jpeg';
-        const ext = mimeType.includes('png') ? 'png' : 'jpg';
-        const fileName = data.photo.fileName || data.photo.name || `photo_${Date.now()}.${ext}`;
-        formData.append('file', {
-          uri: data.photo.uri,
-          name: fileName,
-          type: mimeType,
-        } as any);
-      }
-
-      // axios (XHR natif) et non fetch : le fetch d'Expo SDK 58 refuse les parts { uri } / { string }
-      const responseData = (await api.post('/api/v1/auth/register', formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data;
-
-      // Compte créé, mais le Kernel exige la confirmation de l'email avant toute connexion
-      if (!responseData?.accessToken) return { success: true, verifyEmail: true };
-      return await finalizeSession(responseData as AuthResponse);
-    } catch (error: any) {
-      return { success: false, message: errorMessage(error, "Erreur lors de l'inscription") };
-    }
-  },
-
+  /** Révoque la session Kernel (sans bloquer si le serveur est injoignable), puis vide la session locale. */
   logout: async () => {
+    try {
+      const refreshToken = await SecureStore.getItemAsync('refreshToken');
+      if (refreshToken) await api.post('/api/v1/auth/logout', { refreshToken }, { timeout: 10000 });
+    } catch { /* hors ligne : la session locale est fermée quand même */ }
+    await forceNextLogin();
     await SecureStore.deleteItemAsync('accessToken');
     await SecureStore.deleteItemAsync('refreshToken');
     await SecureStore.deleteItemAsync('user');
@@ -111,6 +41,15 @@ export const authService = {
     const token = await SecureStore.getItemAsync('accessToken');
     return !!token;
   },
+};
+
+const openSession = async (outcome: SsoOutcome): Promise<AuthResult> => {
+  if (!outcome.ok) return { success: false, cancelled: outcome.cancelled, message: outcome.message };
+  try {
+    return await finalizeSession(outcome.auth);
+  } catch {
+    return { success: false, message: tr("La connexion Yowyob n'a pas abouti. Recommencez.") };
+  }
 };
 
 const finalizeSession = async (authData: AuthResponse): Promise<{ success: boolean; role: string }> => {
@@ -139,4 +78,4 @@ const finalizeSession = async (authData: AuthResponse): Promise<{ success: boole
 
   await SecureStore.setItemAsync('user', JSON.stringify(userObj), KEYCHAIN);
   return { success: true, role: userObj.role };
-};
+};

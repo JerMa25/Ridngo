@@ -32,7 +32,8 @@ import { rideService } from '../../../src/services/rideService';
 import { driverService } from '../../../src/services/userService';
 import { Spacing, Radius } from '../../../src/types/theme';
 import { OfferResponse, RideResponse } from '../../../src/types/api';
-import { tr } from '../../../src/i18n';
+import { tr } from '../../../src/i18n';
+import { mapSource, OSM_TILE_LAYER, MAP_ATTRIBUTION_CSS } from '../../../src/services/mapTiles';
 
 const { height: SCREEN_H } = Dimensions.get('window');
 const MAP_HEIGHT = SCREEN_H * 0.38;
@@ -80,10 +81,10 @@ fetch('https://router.project-osrm.org/route/v1/driving/${startLon},${startLat};
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style>
+<style>${MAP_ATTRIBUTION_CSS}html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style>
 </head><body><div id="map"></div><script>
 var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${centerLat},${centerLon}],12);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+${OSM_TILE_LAYER}
 
 var startIcon = L.divIcon({
   html:'<div style="width:14px;height:14px;border-radius:50%;background:#FF8C00;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',
@@ -487,7 +488,7 @@ export default function OfferDetailScreen() {
         <View style={[s.mapContainer, { height: MAP_HEIGHT }]}>
           <WebView
             key={mapKey}
-            source={{ html: mapHTML }}
+            source={mapSource(mapHTML)}
             style={s.map}
             javaScriptEnabled
             domStorageEnabled

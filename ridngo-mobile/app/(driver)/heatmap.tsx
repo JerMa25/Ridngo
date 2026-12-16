@@ -8,6 +8,7 @@ import { useTheme } from '../../src/context/ThemeContext';
 import { rideService } from '../../src/services/rideService';
 import { Spacing } from '../../src/types/theme';
 import { tr } from '../../src/i18n';
+import { mapSource, DARK_TILE_LAYER, MAP_ATTRIBUTION_CSS } from '../../src/services/mapTiles';
 
 export default function DriverHeatmapScreen() {
   const { Colors } = useTheme();
@@ -42,7 +43,7 @@ export default function DriverHeatmapScreen() {
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
         <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
         <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
-        <style>
+        <style>${MAP_ATTRIBUTION_CSS}
           html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #1a1a1a; }
         </style>
       </head>
@@ -50,7 +51,7 @@ export default function DriverHeatmapScreen() {
         <div id="map"></div>
         <script>
           var map = L.map('map', {zoomControl: false, attributionControl: false}).setView(${mapCenter}, 13);
-          L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+          ${DARK_TILE_LAYER}
           
           var points = ${pointsJS};
           if(points.length > 1) {
@@ -98,7 +99,7 @@ export default function DriverHeatmapScreen() {
         ) : (
           <WebView
             originWhitelist={['*']}
-            source={{ html: buildMapHTML() }}
+            source={mapSource(buildMapHTML())}
             style={styles.map}
             scrollEnabled={false}
             bounces={false}

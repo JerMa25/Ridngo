@@ -10,6 +10,11 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+/**
+ * Emails, SMS, WhatsApp et push via notification-core du Kernel (POST /api/notifications/deliveries) — plus
+ * aucun serveur SMTP propre à RidnGo. L'envoi se fait au nom de l'utilisateur qui le déclenche : son token et
+ * son organisation freelance (WebClientConfig : addBearerToken + organizationContext).
+ */
 @Slf4j
 @Primary
 @Component

@@ -17,17 +17,17 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * Valide les JWT émis par le Kernel : signature RS256 (JWKS public), expiration et issuer.
- * Les rôles viennent des claims du token, sinon de la base locale.
+ * Les rôles RidnGo viennent UNIQUEMENT de la base RidnGo : chaque utilisateur administre sa propre
+ * organisation Kernel et pourrait s'y créer un rôle nommé "RIDE_AND_GO_ADMIN" — un claim du token ne doit
+ * donc jamais accorder un rôle RidnGo.
  */
 @Slf4j
 @Component
@@ -94,31 +94,20 @@ public class JwtAuthenticationManager implements ReactiveAuthenticationManager {
     }
 
     private Mono<List<String>> resolveRoles(Jwt jwt) {
-        List<String> fromToken = Stream.of("roles", "authorities", "permissions")
-                .map(jwt::getClaim)
-                .filter(Collection.class::isInstance)
-                .flatMap(c -> ((Collection<?>) c).stream())
-                .map(String::valueOf)
-                .map(JwtAuthenticationManager::normalizeRole)
-                .filter(KNOWN_ROLES::contains)
-                .distinct()
-                .toList();
+        List<String> passenger = List.of(RoleType.RIDE_AND_GO_PASSENGER.name());
         UUID userId;
         try {
             userId = UUID.fromString(jwt.getSubject());
         } catch (Exception e) {
-            return Mono.just(fromToken.isEmpty() ? List.of(RoleType.RIDE_AND_GO_PASSENGER.name()) : fromToken);
+            return Mono.just(passenger);
         }
-        // Union token + base locale : un chauffeur fraîchement promu garde un ancien token sans le rôle DRIVER.
         // shortcut: 1 requête DB par appel authentifié, passer par UserCachePort si la charge augmente
         return userRepositoryPort.findUserById(userId)
                 .map(u -> u.roles() == null ? List.<String>of()
-                        : u.roles().stream().filter(r -> r.type() != null).map(r -> r.type().name()).toList())
+                        : u.roles().stream().filter(r -> r.type() != null).map(r -> r.type().name())
+                                .filter(KNOWN_ROLES::contains).distinct().toList())
                 .defaultIfEmpty(List.of())
-                .map(fromDb -> {
-                    List<String> all = Stream.concat(fromToken.stream(), fromDb.stream()).distinct().toList();
-                    return all.isEmpty() ? List.of(RoleType.RIDE_AND_GO_PASSENGER.name()) : all;
-                });
+                .map(fromDb -> fromDb.isEmpty() ? passenger : fromDb);
     }
 
     /** "ROLE_RIDE_AND_GO_DRIVER#TENANT" -> "RIDE_AND_GO_DRIVER" (même format que RemoteAuthAdapter). */

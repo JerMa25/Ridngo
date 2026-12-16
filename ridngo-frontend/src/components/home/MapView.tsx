@@ -43,8 +43,9 @@ export default function MapView({ pickup, destination, partnerPos, heatmapPoints
           center: [3.848, 11.502], 
           zoom: 13, 
           zoomControl: false,
-          attributionControl: false
+          attributionControl: true // attribution exigée par la politique d'usage des tuiles OpenStreetMap
         });
+        try { mapInstance.current.map?.attributionControl?.setPrefix(false); } catch {}
         
         // On signale que la carte est prête
         setIsMapReady(true);

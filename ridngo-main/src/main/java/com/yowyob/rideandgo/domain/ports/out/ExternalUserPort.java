@@ -23,11 +23,7 @@ public interface ExternalUserPort {
      */
     Mono<User> fetchMyProfile(UUID userId);
 
-    // Write (Propagation)
-    Mono<Void> addRole(UUID userId, String roleName);
-
-    Mono<Void> removeRole(UUID userId, String roleName);
-
+    // Write (Propagation) — les rôles RidnGo ne sont pas propagés au Kernel : ils restent en base locale
     Mono<User> updateProfile(UUID userId, String firstName, String lastName, String phone);
 
     Mono<Void> changePassword(UUID userId, String currentPassword, String newPassword);
@@ -39,4 +35,4 @@ public interface ExternalUserPort {
 
     record FileContent(byte[] bytes, String contentType) {
     }
-}
+}

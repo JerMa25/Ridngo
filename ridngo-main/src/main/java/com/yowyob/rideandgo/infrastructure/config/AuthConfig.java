@@ -2,21 +2,26 @@ package com.yowyob.rideandgo.infrastructure.config;
 
 import com.yowyob.rideandgo.domain.ports.out.AuthPort;
 import com.yowyob.rideandgo.domain.ports.out.CacheInvalidationPort;
+import com.yowyob.rideandgo.domain.ports.out.ExternalUserPort;
+import com.yowyob.rideandgo.domain.ports.out.KernelOrganizationPort;
 import com.yowyob.rideandgo.domain.ports.out.UserRepositoryPort;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.FakeAuthAdapter;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.FakeKernelOrganizationAdapter;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.FakeUserAdapter;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.KernelOrganizationAdapter;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.RemoteAuthAdapter;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.RemoteUserAdapter;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.AuthApiClient;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.KernelOAuthApiClient;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.KernelOrganizationApiClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.ReactiveRedisTemplate;
 
 @Configuration
 public class AuthConfig {
-    private final UserRepositoryPort userRepositoryPort;
-
-    public AuthConfig(UserRepositoryPort userRepositoryPort) {
-        this.userRepositoryPort = userRepositoryPort;
-    }
 
     @Bean
     @ConditionalOnProperty(name = "application.auth.mode", havingValue = "fake")
@@ -27,28 +32,39 @@ public class AuthConfig {
     @Bean
     @ConditionalOnProperty(name = "application.auth.mode", havingValue = "remote", matchIfMissing = true)
     public AuthPort remoteAuthPort(AuthApiClient authApiClient,
-            UserRepositoryPort userRepositoryPort,
+            KernelOAuthApiClient kernelOAuthApiClient,
             CacheInvalidationPort cacheInvalidationPort,
-            @org.springframework.beans.factory.annotation.Value("${application.kernel.tenant-id}") String tenantId,
-            org.springframework.data.redis.core.ReactiveRedisTemplate<String, Object> redisTemplate,
-            @org.springframework.beans.factory.annotation.Value("${application.vehicle.organization-id}") String organizationId) {
-        return new RemoteAuthAdapter(authApiClient, userRepositoryPort, cacheInvalidationPort, tenantId, redisTemplate,
-                organizationId);
+            @Value("${application.sso.portal-url}") String portalUrl,
+            @Value("${application.kernel.client-id}") String clientId,
+            @Value("${application.kernel.api-key}") String clientSecret) {
+        return new RemoteAuthAdapter(authApiClient, kernelOAuthApiClient, cacheInvalidationPort, portalUrl,
+                clientId, clientSecret);
     }
 
     @Bean
     @ConditionalOnProperty(name = "application.auth.mode", havingValue = "fake")
-    public com.yowyob.rideandgo.domain.ports.out.ExternalUserPort fakeUserPort() {
-        return new com.yowyob.rideandgo.infrastructure.adapters.outbound.external.FakeUserAdapter(userRepositoryPort);
+    public ExternalUserPort fakeUserPort(UserRepositoryPort userRepositoryPort) {
+        return new FakeUserAdapter(userRepositoryPort);
     }
 
     @Bean
     @ConditionalOnProperty(name = "application.auth.mode", havingValue = "remote", matchIfMissing = true)
-    public com.yowyob.rideandgo.domain.ports.out.ExternalUserPort remoteUserPort(AuthApiClient authApiClient,
-            @org.springframework.beans.factory.annotation.Value("${application.kernel.tenant-id}") String tenantId,
-            @org.springframework.beans.factory.annotation.Value("${application.vehicle.organization-id}") String organizationId,
-            org.springframework.data.redis.core.ReactiveRedisTemplate<String, Object> redisTemplate) {
-        return new com.yowyob.rideandgo.infrastructure.adapters.outbound.external.RemoteUserAdapter(authApiClient,
-                tenantId, organizationId, redisTemplate);
+    public ExternalUserPort remoteUserPort(AuthApiClient authApiClient,
+            ReactiveRedisTemplate<String, Object> redisTemplate) {
+        return new RemoteUserAdapter(authApiClient, redisTemplate);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "application.auth.mode", havingValue = "fake")
+    public KernelOrganizationPort fakeKernelOrganizationPort() {
+        return new FakeKernelOrganizationAdapter();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "application.auth.mode", havingValue = "remote", matchIfMissing = true)
+    public KernelOrganizationPort remoteKernelOrganizationPort(KernelOrganizationApiClient client,
+            @Value("${application.kernel.space.organization-service:TRANSPORT}") String organizationService,
+            @Value("${application.kernel.space.legal-form:}") String legalForm) {
+        return new KernelOrganizationAdapter(client, organizationService, legalForm);
     }
 }

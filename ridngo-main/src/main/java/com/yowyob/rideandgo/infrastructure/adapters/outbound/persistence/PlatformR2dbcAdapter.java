@@ -172,12 +172,16 @@ public class PlatformR2dbcAdapter implements PlatformRepositoryPort {
         String q = search == null ? "" : search.trim();
         return db.sql("""
                 SELECT u.id, u.name, u.email_address AS "email", u.phone_number AS "phone", u.photo_uri AS "photoUri",
-                       COALESCE(string_agg(ro.name, ','), '') AS "roles"
+                       COALESCE(string_agg(ro.name, ','), '') AS "roles",
+                       COALESCE(ks.status, 'NOT_STARTED') AS "kernelSpaceStatus",
+                       ks.status_message AS "kernelSpaceMessage",
+                       ks.organization_id AS "organizationId", ks.agency_id AS "agencyId"
                 FROM users u
                 LEFT JOIN user_has_roles ur ON ur.user_id = u.id
                 LEFT JOIN roles ro ON ro.id = ur.role_id
+                LEFT JOIN kernel_spaces ks ON ks.user_id = u.id
                 WHERE :q = '' OR u.name ILIKE :like OR u.email_address ILIKE :like OR u.phone_number ILIKE :like
-                GROUP BY u.id ORDER BY u.name LIMIT :limit
+                GROUP BY u.id, ks.user_id ORDER BY u.name LIMIT :limit
                 """)
                 .bind("q", q)
                 .bind("like", "%" + q + "%")

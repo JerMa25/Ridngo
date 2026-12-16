@@ -40,18 +40,6 @@ public class FakeUserAdapter implements ExternalUserPort {
     // --- WRITE OPERATIONS (Fake Implementation) ---
 
     @Override
-    public Mono<Void> addRole(UUID userId, String roleName) {
-        log.info("🛠 FAKE ADAPTER: Pretending to add role {} to user {}", roleName, userId);
-        return Mono.empty();
-    }
-
-    @Override
-    public Mono<Void> removeRole(UUID userId, String roleName) {
-        log.info("🛠 FAKE ADAPTER: Pretending to remove role {} from user {}", roleName, userId);
-        return Mono.empty();
-    }
-
-    @Override
     public Mono<String> uploadProfilePhoto(org.springframework.http.codec.multipart.FilePart photo) {
         return Mono.just(UUID.randomUUID().toString());
     }
@@ -73,4 +61,4 @@ public class FakeUserAdapter implements ExternalUserPort {
         log.info("🛠 FAKE ADAPTER: Pretending to change password for user {}", userId);
         return Mono.empty();
     }
-}
+}

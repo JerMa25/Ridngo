@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { authService, AuthResult } from '../services/auth';
+import { SsoOutcome, SsoRole } from '../services/sso';
 import { onSessionExpired } from '../services/api';
 import { UserObj } from '../types/api';
 import { tr } from '../i18n';
@@ -8,8 +9,10 @@ interface AuthContextType {
   user: UserObj | null;
   isLoading: boolean;
   isGuest: boolean;
-  login: (identifier: string, password: string) => Promise<AuthResult>;
-  confirmMfa: (mfaToken: string, code: string) => Promise<AuthResult>;
+  /** Connexion, ou inscription (create) avec le rôle choisi, par Yowyob One ID. */
+  signIn: (opts?: { create?: boolean; role?: SsoRole }) => Promise<AuthResult>;
+  /** Session à partir d'un retour Yowyob reçu par l'écran auth/callback (application relancée). */
+  openSession: (outcome: SsoOutcome) => Promise<AuthResult>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   setAsGuest: () => void;
@@ -45,16 +48,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const login = async (identifier: string, password: string) => {
-    const result = await authService.login(identifier, password);
+  const signIn = async (opts?: { create?: boolean; role?: SsoRole }) => {
+    const result = await authService.signIn(opts);
     if (result.success) {
       await loadUser();
     }
     return result;
   };
 
-  const confirmMfa = async (mfaToken: string, code: string) => {
-    const result = await authService.confirmMfa(mfaToken, code);
+  const openSession = async (outcome: SsoOutcome) => {
+    const result = await authService.openSession(outcome);
     if (result.success) {
       await loadUser();
     }
@@ -76,7 +79,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, isGuest, login, confirmMfa, logout, refreshUser, setAsGuest }}>
+    <AuthContext.Provider value={{ user, isLoading, isGuest, signIn, openSession, logout, refreshUser, setAsGuest }}>
       {children}
     </AuthContext.Provider>
   );

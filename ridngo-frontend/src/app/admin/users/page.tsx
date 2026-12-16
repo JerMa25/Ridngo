@@ -12,6 +12,12 @@ const ROLE: Record<string, [string, 'orange' | 'blue' | 'red']> = {
   RIDE_AND_GO_DRIVER: ['Chauffeur', 'orange'], RIDE_AND_GO_PASSENGER: ['Passager', 'blue'], RIDE_AND_GO_ADMIN: ['Admin', 'red'],
 };
 
+// État de l'organisation freelance + agence Kernel de chaque compte
+const SPACE: Record<string, [string, 'green' | 'orange' | 'red' | 'gray']> = {
+  READY: ['Espace prêt', 'green'], PENDING_APPROVAL: ['Validation en attente', 'orange'],
+  ERROR: ['Espace à finaliser', 'red'], NOT_STARTED: ['Espace non créé', 'gray'],
+};
+
 export default function AdminUsers() {
   const { t } = useI18n();
   const [q, setQ] = useState('');
@@ -52,6 +58,11 @@ export default function AdminUsers() {
                   <div className="min-w-0 flex-1">
                     <p className="font-black truncate">{u.name ?? '—'}</p>
                     <p className="text-[11px] text-foreground/50 truncate">{u.email} {u.phone && `· ${u.phone}`}</p>
+                    {SPACE[u.kernelSpaceStatus] && (
+                      <div className="mt-1" title={u.kernelSpaceMessage || (u.organizationId ? `${t('Organisation')} ${u.organizationId}` : undefined)}>
+                        <Badge tone={SPACE[u.kernelSpaceStatus][1]}>{t(SPACE[u.kernelSpaceStatus][0])}</Badge>
+                      </div>
+                    )}
                   </div>
                   <div className="hidden sm:flex gap-1">
                     {(u.roles ? String(u.roles).split(',') : []).map((r: string) => ROLE[r] && <Badge key={r} tone={ROLE[r][1]}>{t(ROLE[r][0])}</Badge>)}

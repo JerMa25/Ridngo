@@ -58,7 +58,7 @@ class JwtAuthenticationManagerTest {
     }
 
     @Test
-    void rolesComeFromTokenAndLocalDatabase() {
+    void rolesComeOnlyFromLocalDatabase() {
         UUID id = UUID.randomUUID();
         Jwt jwt = Jwt.withTokenValue("t").header("alg", "RS256").subject(id.toString())
                 .claim("permissions", List.of("ROLE_RIDE_AND_GO_PASSENGER#TENANT", "rides:read"))
@@ -70,8 +70,24 @@ class JwtAuthenticationManagerTest {
         StepVerifier.create(new JwtAuthenticationManager(decoder, users, false).authenticate(bearer("t")))
                 .assertNext(a -> {
                     assertEquals(id.toString(), a.getName());
-                    assertEquals(List.of("RIDE_AND_GO_DRIVER", "RIDE_AND_GO_PASSENGER"), authorities(a));
+                    assertEquals(List.of("RIDE_AND_GO_DRIVER"), authorities(a));
                 })
+                .verifyComplete();
+    }
+
+    @Test
+    void kernelTokenClaimingRidngoAdminGrantsNothing() {
+        // un propriétaire d'organisation Kernel peut se créer un rôle nommé comme un rôle RidnGo
+        UUID id = UUID.randomUUID();
+        Jwt jwt = Jwt.withTokenValue("t").header("alg", "RS256").subject(id.toString())
+                .claim("roles", List.of("ROLE_RIDE_AND_GO_ADMIN#ORGANIZATION"))
+                .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
+        when(decoder.decode("t")).thenReturn(Mono.just(jwt));
+        when(users.findUserById(id)).thenReturn(Mono.just(User.builder().id(id)
+                .roles(Set.of(Role.builder().type(RoleType.RIDE_AND_GO_PASSENGER).build())).build()));
+
+        StepVerifier.create(new JwtAuthenticationManager(decoder, users, false).authenticate(bearer("t")))
+                .assertNext(a -> assertEquals(List.of("RIDE_AND_GO_PASSENGER"), authorities(a)))
                 .verifyComplete();
     }
 

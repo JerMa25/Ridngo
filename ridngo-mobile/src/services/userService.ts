@@ -20,10 +20,30 @@ export const driverService = {
   },
 };
 
+// Après une validation Yowyob, le token doit être renouvelé pour porter les droits de la nouvelle organisation
+const refreshSession = async () => {
+  const refreshToken = await SecureStore.getItemAsync('refreshToken');
+  if (!refreshToken) return;
+  const res = await api.post('/api/v1/auth/refresh', { refreshToken });
+  await SecureStore.setItemAsync('accessToken', res.data.accessToken, KEYCHAIN);
+  await SecureStore.setItemAsync('refreshToken', res.data.refreshToken, KEYCHAIN);
+  api.defaults.headers.common['Authorization'] = `Bearer ${res.data.accessToken}`;
+};
+
 export const userService = {
   getMe: async () => {
     const res = await api.get('/api/v1/users/me');
     return res.data;
+  },
+
+  /** Organisation freelance + agence Kernel de l'utilisateur (créées à la première connexion). */
+  getKernelSpace: async () => (await api.get('/api/v1/users/me/kernel-space')).data,
+
+  /** Relance les étapes restantes (après validation Yowyob) puis renouvelle la session si l'espace est prêt. */
+  retryKernelSpace: async () => {
+    const space = (await api.post('/api/v1/users/me/kernel-space')).data;
+    if (space?.ready) await refreshSession();
+    return space;
   },
 
   getUserById: async (userId: string) => {

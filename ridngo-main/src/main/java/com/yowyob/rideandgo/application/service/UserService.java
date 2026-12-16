@@ -34,6 +34,7 @@ public class UserService implements UserUseCases {
         private final SyndicatePort syndicatePort;
         private final PaymentPort paymentPort;
         private final UserMapper userMapper;
+        private final KernelSpaceService kernelSpaceService;
 
         @Override
         public Mono<User> saveUser(User user) {
@@ -61,12 +62,7 @@ public class UserService implements UserUseCases {
         public Mono<User> getMyProfile(UUID userId) {
                 return externalUserPort.fetchMyProfile(userId)
                                 .flatMap(remoteUser -> {
-                                        if (remoteUser.roles() != null && !remoteUser.roles().isEmpty()) {
-                                                return userRepositoryPort.save(remoteUser);
-                                        }
-                                        // Le Kernel (GET /api/users/me) ne renvoie pas toujours le champ roles —
-                                        // on préserve ceux déjà connus en base locale plutôt que de les écraser
-                                        // par un ensemble vide à chaque rafraîchissement du profil.
+                                        // Identité depuis le Kernel, rôles RidnGo depuis la base locale (seule source)
                                         return userRepositoryPort.findUserById(userId)
                                                         .map(localUser -> User.builder()
                                                                         .id(remoteUser.id())
@@ -134,10 +130,10 @@ public class UserService implements UserUseCases {
 
         @Override
         public Mono<Void> upgradeToDriver(UUID userId) {
+                // Rôle RidnGo en base locale uniquement (plus de rôle RidnGo au Kernel)
                 return driverRepositoryPort.createDriver(userId)
-                                .flatMap(d -> externalUserPort.addRole(userId, RoleType.RIDE_AND_GO_DRIVER.name()))
-                                .flatMap(v -> userRepositoryPort.addRoleToUser(userId, RoleType.RIDE_AND_GO_DRIVER))
-                                .flatMap(v -> paymentPort.createWallet(userId,
+                                .then(userRepositoryPort.addRoleToUser(userId, RoleType.RIDE_AND_GO_DRIVER))
+                                .then(paymentPort.getOrCreateWallet(userId,
                                                 "Driver_" + userId.toString().substring(0, 5)))
                                 .then();
         }
@@ -249,7 +245,10 @@ public class UserService implements UserUseCases {
                                                         .petsAllow(vInfo.petsAllow())
                                                         .build();
 
-                                        return vehicleRepositoryPort.createVehicle(vehicleDomain)
+                                        // Le véhicule est une ressource de l'organisation freelance du chauffeur :
+                                        // son espace Kernel doit être prêt (sinon message clair, rien n'est créé).
+                                        return kernelSpaceService.requireReadySpace(userId)
+                                                        .then(vehicleRepositoryPort.createVehicle(vehicleDomain))
                                                         .flatMap(createdVehicle -> {
                                                                 Mono<Vehicle> chain = Mono.just(createdVehicle);
                                                                 if (regPhoto != null)
@@ -311,12 +310,9 @@ public class UserService implements UserUseCases {
                                                         })
                                                         .flatMap(response -> {
                                                                 if (!alreadyHasRole) {
-                                                                        return externalUserPort.addRole(userId,
-                                                                                        RoleType.RIDE_AND_GO_DRIVER
-                                                                                                        .name())
-                                                                                        .then(userRepositoryPort
-                                                                                                        .addRoleToUser(userId,
-                                                                                                                        RoleType.RIDE_AND_GO_DRIVER))
+                                                                        return userRepositoryPort
+                                                                                        .addRoleToUser(userId,
+                                                                                                        RoleType.RIDE_AND_GO_DRIVER)
                                                                                         .thenReturn(response);
                                                                 } else {
                                                                         return Mono.just(response);

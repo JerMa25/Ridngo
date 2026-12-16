@@ -64,3 +64,6 @@ databaseChangeLog:
 
   - include:
       file: db/changelog/changes/020-add-admin-role.sql
+
+  - include:
+      file: db/changelog/changes/021-create-kernel-spaces.sql

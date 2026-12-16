@@ -1,73 +1,52 @@
 package com.yowyob.rideandgo.infrastructure.adapters.outbound.external;
 
-import com.yowyob.rideandgo.domain.model.enums.RoleType;
 import com.yowyob.rideandgo.domain.ports.out.AuthPort;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.codec.multipart.FilePart;
 import reactor.core.publisher.Mono;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * Mode application.auth.mode=fake (développement sans Kernel) : le « portail » renvoie directement sur
+ * l'adresse de retour avec un code factice, échangé contre une session d'un utilisateur de test fixe.
+ */
 @Slf4j
 public class FakeAuthAdapter implements AuthPort {
-    
+
+    private static final UUID FAKE_USER = UUID.nameUUIDFromBytes("ridngo-fake-user".getBytes(StandardCharsets.UTF_8));
+
     @Override
-    public Mono<AuthResponse> login(String email, String password) {
-        log.info("🛠 MODE FAKE AUTH : Login pour {}", email);
-        return Mono.just(new AuthResponse(
-                UUID.randomUUID(),
-                "fake.jwt.token",
-                "fake.refresh.token",
-                email,
-                List.of("RIDE_AND_GO_DRIVER"),
-                List.of("*")));
+    public String authorizeUrl(String redirectUri, String state, String codeChallenge, String prompt) {
+        log.info("🛠 MODE FAKE AUTH : retour direct sur {}", redirectUri);
+        return redirectUri + (redirectUri.contains("?") ? "&" : "?") + "code=fake-code&state="
+                + URLEncoder.encode(state, StandardCharsets.UTF_8);
     }
 
     @Override
-    public Mono<AuthResponse> register(String username, String email, String password, String phone, String firstName,
-            String lastName, List<RoleType> roles, FilePart photo, String captchaToken, String captchaAnswer) {
-        
-        log.info("🛠 MODE FAKE AUTH : Register pour {} (Photo reçue: {})", username, (photo != null));
-
-        List<String> rolesStr = roles.stream().map(Enum::name).toList();
-
-        return Mono.just(new AuthResponse(
-                UUID.randomUUID(),
-                "fake.jwt.token",
-                "fake.refresh.token",
-                username,
-                rolesStr,
-                List.of("*")));
+    public String logoutUrl(String returnTo) {
+        return returnTo == null ? "/" : returnTo;
     }
 
     @Override
-    public Mono<AuthResponse> refreshToken(String refreshToken) {
-        return Mono.just(new AuthResponse(
-                UUID.randomUUID(),
-                "new.fake.jwt.token",
-                "new.fake.refresh.token",
-                "RefreshUser",
-                List.of("RIDE_AND_GO_DRIVER"),
-                List.of("*")));
+    public Mono<KernelSession> exchangeCode(String code, String codeVerifier, String redirectUri) {
+        return Mono.just(session());
     }
 
     @Override
-    public Mono<AuthResponse> confirmLoginMfa(String mfaToken, String code) {
-        return login("mfa-user", code);
+    public Mono<KernelSession> refreshToken(String refreshToken) {
+        return Mono.just(session());
     }
 
     @Override
-    public Mono<Void> resendEmailVerification(String principal) {
+    public Mono<Void> logout(String accessToken, String refreshToken) {
         return Mono.empty();
     }
 
-    @Override
-    public Mono<CaptchaChallenge> captcha() {
-        return Mono.just(new CaptchaChallenge("fake-captcha", "1 + 1 = ?"));
-    }
-
-    @Override
-    public Mono<Void> forgotPassword(String email) {
-        return Mono.empty();
+    private static KernelSession session() {
+        return new KernelSession(FAKE_USER, null, null, null, "fake.jwt.token", "fake.refresh.token", "fake-user",
+                List.of("*"));
     }
 }

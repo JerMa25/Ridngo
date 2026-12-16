@@ -1,7 +1,10 @@
 package com.yowyob.rideandgo.infrastructure.config;
 
+import com.yowyob.rideandgo.domain.ports.out.KernelSpaceRepositoryPort;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.AuthApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.FareCalculatorClient;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.KernelOAuthApiClient;
+import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.KernelOrganizationApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.NotificationApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.PaymentApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.SyndicateApiClient;
@@ -10,7 +13,6 @@ import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.Veh
 import reactor.core.publisher.Mono;
 import reactor.netty.http.client.HttpClient;
 
-import java.net.URI;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -23,7 +25,6 @@ import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
-import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.KernelServiceTokenProvider;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -49,15 +50,10 @@ public class WebClientConfig {
         return builder -> builder.clientConnector(new ReactorClientHttpConnector(httpClient));
     }
 
-    // @Lazy : évite toute dépendance circulaire au démarrage
-    // (KernelServiceTokenProvider
-    // construit son propre WebClient interne, indépendant des beans définis ici,
-    // mais
-    // n'est résolu qu'au premier appel réel du filtre, pas à la construction du
-    // contexte).
+    // @Lazy : le dépôt R2DBC n'est résolu qu'au premier appel Kernel, pas à la construction des clients
     @org.springframework.beans.factory.annotation.Autowired
     @Lazy
-    private KernelServiceTokenProvider kernelServiceTokenProvider;
+    private KernelSpaceRepositoryPort kernelSpaceRepository;
 
     @Value("${application.kernel.client-id}")
     private String kernelClientId;
@@ -70,26 +66,6 @@ public class WebClientConfig {
 
     @Value("${application.payment.currency:XAF}")
     private String paymentCurrency;
-
-    /**
-     * Contrairement à addBearerToken() (qui utilise le token de l'utilisateur
-     * connecté, avec
-     * repli sur le token de service seulement si personne n'est authentifié), ce
-     * filtre utilise
-     * TOUJOURS le compte de service — pour les opérations gérées au niveau de
-     * l'organisation,
-     * pas de l'utilisateur (ex. création de ressources/véhicules :
-     * "resources:write" est une
-     * permission scope AGENCY qu'aucun chauffeur/passager n'a, seul le compte admin
-     * l'a).
-     */
-    private ExchangeFilterFunction alwaysServiceToken() {
-        return ExchangeFilterFunction.ofRequestProcessor(request -> kernelServiceTokenProvider.getServiceToken()
-                .map(token -> ClientRequest.from(request)
-                        .headers(headers -> headers.setBearerAuth(token))
-                        .build())
-                .switchIfEmpty(Mono.just(request)));
-    }
 
     @Bean
     public PaymentApiClient paymentApiClient(WebClient.Builder builder,
@@ -136,6 +112,36 @@ public class WebClientConfig {
     }
 
     /**
+     * Échange du code YowAuth (POST /oauth2/token) : client_id / client_secret dans le corps, ni Bearer ni
+     * en-têtes d'application, et aucune journalisation (le corps porte la clé et les jetons).
+     */
+    @Bean
+    public KernelOAuthApiClient kernelOAuthApiClient(WebClient.Builder builder,
+            @Value("${application.auth.url}") String url) {
+        // connecteur sans wiretap : même en DEBUG, ni la clé ni les jetons n'arrivent dans les journaux
+        HttpClient quiet = HttpClient.create()
+                .option(io.netty.channel.ChannelOption.CONNECT_TIMEOUT_MILLIS, 10_000)
+                .responseTimeout(java.time.Duration.ofSeconds(30));
+        WebClient webClient = builder.baseUrl(url).clientConnector(new ReactorClientHttpConnector(quiet)).build();
+        return HttpServiceProxyFactory.builderFor(WebClientAdapter.create(webClient)).build()
+                .createClient(KernelOAuthApiClient.class);
+    }
+
+    /** Business actor, organisation freelance et agence de l'utilisateur, créés avec SON token. */
+    @Bean
+    public KernelOrganizationApiClient kernelOrganizationApiClient(WebClient.Builder builder,
+            @Value("${application.auth.url}") String url) {
+        WebClient webClient = builder
+                .baseUrl(url)
+                .filter(kernelAuthFilter())
+                .filter(addBearerToken())
+                .filter(logRequest())
+                .build();
+        return HttpServiceProxyFactory.builderFor(WebClientAdapter.create(webClient)).build()
+                .createClient(KernelOrganizationApiClient.class);
+    }
+
+    /**
      * Un 401 du Kernel sur le wallet = session Kernel de l'utilisateur expirée ou révoquée (ex. reconnexion
      * dans un autre portail Yowyob). Remonté en 401 (et non 500) pour que le front rafraîchisse la session.
      */
@@ -159,17 +165,19 @@ public class WebClientConfig {
         };
     }
 
+    /**
+     * Emails, SMS, WhatsApp et push passent par notification-core du Kernel, au nom de l'utilisateur qui
+     * déclenche l'envoi : son Bearer et son organisation (sans X-Organization-Id les deliveries sont
+     * refusées, ORGANIZATION_CONTEXT_REQUIRED).
+     */
     @Bean
     public NotificationApiClient notificationApiClient(WebClient.Builder builder,
-            @Value("${application.notification.url}") String url,
-            @Value("${application.vehicle.organization-id}") String organizationId) {
-        // X-Service-Token retiré : le Kernel Core utilise X-Client-Id + X-Api-Key +
-        // Bearer ; sans X-Organization-Id les deliveries sont refusées (ORGANIZATION_CONTEXT_REQUIRED)
+            @Value("${application.notification.url}") String url) {
         WebClient webClient = builder
                 .baseUrl(url)
-                .defaultHeader("X-Organization-Id", organizationId)
                 .filter(kernelAuthFilter())
                 .filter(addBearerToken())
+                .filter(organizationContext())
                 .build();
 
         WebClientAdapter adapter = WebClientAdapter.create(webClient);
@@ -184,15 +192,15 @@ public class WebClientConfig {
         return HttpServiceProxyFactory.builderFor(adapter).build().createClient(SyndicateApiClient.class);
     }
 
+    /** Véhicules = ressources de l'organisation freelance du chauffeur, créées avec son token. */
     @Bean
     public VehicleApiClient vehicleApiClient(WebClient.Builder builder,
-            @Value("${application.vehicle.url}") String url,
-            @Value("${application.vehicle.organization-id}") String organizationId) {
+            @Value("${application.vehicle.url}") String url) {
         WebClient webClient = builder
                 .baseUrl(url)
                 .filter(kernelAuthFilter())
-                .filter(alwaysServiceToken())
-                .defaultHeader("X-Organization-Id", organizationId)
+                .filter(addBearerToken())
+                .filter(organizationContext())
                 .build();
         WebClientAdapter adapter = WebClientAdapter.create(webClient);
         return HttpServiceProxyFactory.builderFor(adapter).build().createClient(VehicleApiClient.class);
@@ -220,39 +228,58 @@ public class WebClientConfig {
 
     private ExchangeFilterFunction addBearerToken() {
         return (request, next) -> {
-            URI url = request.url();
-            String path = url.getPath();
+            String path = request.url().getPath();
 
-            // Pas de Bearer token sur les routes publiques d'auth
-            if (path.contains("/auth/login") || path.contains("/auth/sign-up") || path.contains("/auth/refresh")
-                    || path.contains("/auth/discover-contexts") || path.contains("/auth/select-context")
-                    || path.contains("/auth/captcha")) {
+            // Pas de Bearer ajouté : refresh est public, logout porte déjà le jeton à révoquer
+            if (path.endsWith("/auth/refresh") || path.endsWith("/auth/logout")) {
                 return next.exchange(request);
             }
 
+            // Toujours le token de l'utilisateur pour qui on agit : il n'y a plus de compte de service.
             return ReactiveSecurityContextHolder.getContext()
-                    .map(ctx -> ctx.getAuthentication())
-                    .flatMap(auth -> {
-                        Object credentials = auth.getCredentials();
-                        if (credentials instanceof String token) {
-                            ClientRequest newRequest = ClientRequest.from(request)
-                                    .headers(headers -> headers.setBearerAuth(token))
-                                    .build();
-                            return next.exchange(newRequest);
-                        }
-                        return next.exchange(request);
-                    })
-                    .switchIfEmpty(Mono.defer(() -> {
-                        log.warn(
-                                "⚠️ [WebClient] Pas de contexte de sécurité utilisateur pour {} — tentative avec le token de service.",
-                                path);
-                        return kernelServiceTokenProvider.getServiceToken()
-                                .map(token -> ClientRequest.from(request)
-                                        .headers(headers -> headers.setBearerAuth(token))
-                                        .build())
-                                .switchIfEmpty(Mono.just(request))
-                                .flatMap(next::exchange);
-                    }));
+                    .mapNotNull(ctx -> ctx.getAuthentication())
+                    .mapNotNull(auth -> auth.getCredentials() instanceof String token && !token.isBlank()
+                            ? ClientRequest.from(request).headers(h -> h.setBearerAuth(token)).build()
+                            : null)
+                    .switchIfEmpty(Mono.fromSupplier(() -> {
+                        log.warn("⚠️ [WebClient] Appel Kernel {} sans utilisateur connecté : envoyé sans Bearer.", path);
+                        return request;
+                    }))
+                    .flatMap(next::exchange);
         };
+    }
+
+    /**
+     * Ajoute X-Organization-Id = organisation freelance de l'utilisateur connecté (table kernel_spaces), sauf
+     * si l'appel précise déjà une organisation.
+     */
+    private ExchangeFilterFunction organizationContext() {
+        return (request, next) -> {
+            if (request.headers().containsKey("X-Organization-Id")) {
+                return next.exchange(request);
+            }
+            return ReactiveSecurityContextHolder.getContext()
+                    .mapNotNull(ctx -> ctx.getAuthentication() == null ? null : ctx.getAuthentication().getName())
+                    .mapNotNull(WebClientConfig::uuidOrNull)
+                    .flatMap(kernelSpaceRepository::findByUserId)
+                    .mapNotNull(space -> space.organizationId() == null ? null
+                            : ClientRequest.from(request)
+                                    .header("X-Organization-Id", space.organizationId().toString())
+                                    .build())
+                    .switchIfEmpty(Mono.fromSupplier(() -> {
+                        log.warn("⚠️ [WebClient] Pas d'organisation Kernel pour l'utilisateur courant ({}).",
+                                request.url().getPath());
+                        return request;
+                    }))
+                    .flatMap(next::exchange);
+        };
+    }
+
+    private static java.util.UUID uuidOrNull(String value) {
+        try {
+            return java.util.UUID.fromString(value);
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

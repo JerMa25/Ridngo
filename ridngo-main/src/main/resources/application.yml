@@ -88,9 +88,22 @@ application:
   kernel:
     client-id: ${KERNEL_CLIENT_ID}
     api-key: ${KERNEL_API_KEY}
-    tenant-id: ${APPLICATION_KERNEL_TENANT_ID}
-    service-username: ${APPLICATION_KERNEL_SERVICE_USERNAME}
-    service-password: ${APPLICATION_KERNEL_SERVICE_PASSWORD}
+    # Tenant par défaut du Kernel : les comptes RidnGo y sont des comptes Yowyob ordinaires.
+    # Plus de compte de service : chaque appel Kernel part avec le token de l'utilisateur concerné.
+    tenant-id: ${APPLICATION_KERNEL_TENANT_ID:11111111-1111-1111-1111-111111111111}
+    # Espace Kernel de chaque utilisateur (business actor individuel + organisation freelance + agence),
+    # créé à sa première connexion et gardé dans la table kernel_spaces.
+    space:
+      # champ "service" (obligatoire) de POST /api/organizations
+      organization-service: ${KERNEL_ORGANIZATION_SERVICE:TRANSPORT}
+      # forme juridique de l'organisation freelance (vide = laissée au Kernel)
+      legal-form: ${KERNEL_ORGANIZATION_LEGAL_FORM:}
+      # services Kernel auxquels l'organisation est abonnée (véhicules = ressources, notifications...)
+      services: ${KERNEL_ORGANIZATION_SERVICES:RESOURCE,NOTIFICATION}
+      # rôle Kernel du propriétaire sur sa propre organisation (les rôles RidnGo restent en base RidnGo)
+      owner-role-code: ${KERNEL_OWNER_ROLE_CODE:ORGANIZATION_ADMIN}
+      # délai maximal de création de l'espace pendant une connexion (reprise à la connexion suivante)
+      provisioning-timeout: ${KERNEL_SPACE_PROVISIONING_TIMEOUT:30s}
 
   offer:
     search-radius-km: 5.0 # Rayon par défaut pour le matching
@@ -100,10 +113,25 @@ application:
 
   auth:
     mode: remote # 'fake' pour ton dev local, 'remote' pour le serveur réel
-    url: https://kernel-core.yowyob.com/kernel-api
+    # Kernel Core : le même que celui de YowAuth (application.sso.portal-url) et de KERNEL_JWKS_URI.
+    # Développement : https://kernel-core-dev.yowyob.com + https://auth-dev.yowyob.com
+    url: ${KERNEL_API_URL:https://kernel-core.yowyob.com/kernel-api}
     # Validation de signature des JWT Kernel (clé publique RS256)
     jwks-uri: ${KERNEL_JWKS_URI:https://kernel-core.yowyob.com/.well-known/jwks.json}
     issuer: ${KERNEL_JWT_ISSUER:kernel-core}
+
+  # Connexion / inscription par YowAuth (Yowyob One ID), contrat SSO Yowyob (OAuth 2.0 code + PKCE)
+  sso:
+    portal-url: ${YOWAUTH_URL:https://auth.yowyob.com}
+    # Adresses de retour acceptées, chacune déclarée à l'identique au Kernel par un administrateur plateforme
+    # (PUT /api/client-applications/{id}/redirect-uris) : page /auth/callback du web, page relais du mobile.
+    # La page relais ne garde rien : en local, l'application mobile passe par celle du serveur déployé
+    # (YowAuth n'accepte que https) puis termine la connexion sur le serveur local.
+    redirect-uris: ${YOWAUTH_REDIRECT_URIS:http://localhost:3000/auth/callback,https://ridngo-dev.yowyob.com/ride-api/api/v1/auth/sso/mobile-callback}
+    # Où la page relais renvoie l'application mobile (schéma déclaré dans app.json)
+    mobile-app-redirect: ${YOWAUTH_MOBILE_APP_REDIRECT:ridngo://auth/callback}
+    # Durée de vie d'une connexion commencée (le portail peut demander MFA, vérification de l'email...)
+    pending-ttl: ${YOWAUTH_PENDING_TTL:15m}
 
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,https://*.yowyob.com}
@@ -115,8 +143,8 @@ application:
 
   notification:
     mode: http # 'http' ou 'kafka'
-    url: https://kernel-core.yowyob.com/kernel-api # URL du Swagger fourni
-    service-token: ${NOTIFICATION_SERVICE_TOKEN}
+    # notification-core du Kernel : emails, SMS, WhatsApp et push, envoyés dans l'organisation de l'expéditeur
+    url: ${KERNEL_API_URL:https://kernel-core.yowyob.com/kernel-api}
     templates:
       new-offer: 12 # ID template: Nouvelle offre pour les chauffeurs
       driver-applied: 13 # ID template: Un chauffeur a postulé (pour le client)
@@ -126,10 +154,8 @@ application:
       admin-validation: 17 # ID template: admin a validé le profil du driver
 
   vehicle:
-    url: https://kernel-core.yowyob.com/kernel-api
-    # Organisation + agence RidnGo du tenant APPLICATION_KERNEL_TENANT_ID (abonnée au service RESOURCE)
-    organization-id: ${VEHICLE_ORGANIZATION_ID:edba974f-ac3d-4e35-b7c0-fbc9ec26ad9c}
-    agency-id: ${VEHICLE_AGENCY_ID:f05f4a39-8c51-4b84-ab56-f37c753e795c}
+    # Véhicules = ressources Kernel de l'organisation freelance et de l'agence du chauffeur (kernel_spaces)
+    url: ${KERNEL_API_URL:https://kernel-core.yowyob.com/kernel-api}
 
   syndicate:
     url: https://traefikdev.yowyob.com/ugate
@@ -138,7 +164,7 @@ application:
     emails: ${ADMIN_EMAILS:} # emails promus admin à la connexion, séparés par des virgules
 
   payment:
-    url: https://kernel-core.yowyob.com/kernel-api
+    url: ${KERNEL_API_URL:https://kernel-core.yowyob.com/kernel-api}
     commission-rate: 0.10
     currency: XAF
     # Où le Kernel/provider redirige l'utilisateur après une recharge de wallet.

@@ -76,7 +76,8 @@
           "backgroundColor": "#FF8C00",
           "imageWidth": 200
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "scheme": "ridngo",
     "extra": {

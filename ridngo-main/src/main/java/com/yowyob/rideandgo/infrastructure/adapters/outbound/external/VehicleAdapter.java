@@ -1,11 +1,13 @@
 package com.yowyob.rideandgo.infrastructure.adapters.outbound.external;
 
+import com.yowyob.rideandgo.domain.exception.KernelSpaceNotReadyException;
+import com.yowyob.rideandgo.domain.model.KernelSpace;
 import com.yowyob.rideandgo.domain.model.Vehicle;
+import com.yowyob.rideandgo.domain.ports.out.KernelSpaceRepositoryPort;
 import com.yowyob.rideandgo.domain.ports.out.VehicleRepositoryPort;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.VehicleApiClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.ReactiveRedisTemplate;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.stereotype.Component;
@@ -20,8 +22,8 @@ import java.util.UUID;
 /**
  * Les véhicules sont désormais des "resources" génériques du Kernel Core
  * (module
- * administration/ressources), rattachées à l'organisation et l'agence fixes de
- * RidnGo.
+ * administration/ressources), rattachées à l'organisation freelance et à l'agence
+ * du chauffeur (son espace Kernel, table kernel_spaces), créées avec SON token.
  * Le Kernel ne connaît que les champs identitaires génériques (nom, catégorie,
  * numéro
  * de série, géoloc, adresse réseau) — tous les attributs métier spécifiques
@@ -54,18 +56,17 @@ public class VehicleAdapter implements VehicleRepositoryPort {
         private final com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.AuthApiClient authApiClient;
         private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
         private final ReactiveRedisTemplate<String, Object> redisTemplate;
-
-        @Value("${application.vehicle.organization-id}")
-        private String organizationId;
-
-        @Value("${application.vehicle.agency-id}")
-        private String agencyId;
+        private final KernelSpaceRepositoryPort kernelSpaceRepository;
 
         @Override
         public Mono<Vehicle> createVehicle(Vehicle domain) {
                 log.info("🚗 [Kernel Resource] Création véhicule (resource) : {}", domain.registrationNumber());
 
-                VehicleApiClient.KernelResourceRequest request = toResourceRequest(domain, null);
+                return currentSpace().flatMap(space -> createInSpace(domain, space));
+        }
+
+        private Mono<Vehicle> createInSpace(Vehicle domain, KernelSpace space) {
+                VehicleApiClient.KernelResourceRequest request = toResourceRequest(domain, space);
 
                 return client.createResource(request)
                                 .mapNotNull(VehicleApiClient.KernelResourceEnvelope::data)
@@ -80,7 +81,7 @@ public class VehicleAdapter implements VehicleRepositoryPort {
                                                                 e.getStatusCode(), e.getResponseBodyAsString()))
                                 .onErrorResume(e -> e instanceof WebClientResponseException w
                                                 && w.getStatusCode() == org.springframework.http.HttpStatus.CONFLICT,
-                                                e -> reuseExistingResource(request.resourceCode(), domain));
+                                                e -> reuseExistingResource(space, request.resourceCode(), domain));
         }
 
         /**
@@ -88,8 +89,8 @@ public class VehicleAdapter implements VehicleRepositoryPort {
          * création). On la réutilise si elle est libre ou déjà affectée au chauffeur connecté ; sinon elle
          * appartient à un autre chauffeur et on refuse.
          */
-        private Mono<Vehicle> reuseExistingResource(String resourceCode, Vehicle domain) {
-                return client.listResources(organizationId, agencyId)
+        private Mono<Vehicle> reuseExistingResource(KernelSpace space, String resourceCode, Vehicle domain) {
+                return client.listResources(space.organizationId().toString(), space.agencyId().toString())
                                 .flatMapIterable(env -> env == null || env.data() == null ? java.util.List.of() : env.data())
                                 .filter(r -> resourceCode.equals(r.resourceCode()))
                                 .next()
@@ -137,12 +138,13 @@ public class VehicleAdapter implements VehicleRepositoryPort {
         public Mono<Vehicle> patchVehicle(UUID vehicleId, Vehicle partial) {
                 log.info("🔧 [Kernel Resource] Mise à jour véhicule {}", vehicleId);
 
-                return getCachedVehicle(vehicleId)
+                return Mono.zip(currentSpace(), getCachedVehicle(vehicleId)
                                 .switchIfEmpty(Mono.just(emptyVehicleTemplate(vehicleId)))
-                                .map(existing -> mergePartial(existing, partial))
-                                .flatMap(merged -> {
+                                .map(existing -> mergePartial(existing, partial)))
+                                .flatMap(tuple -> {
+                                        Vehicle merged = tuple.getT2();
                                         VehicleApiClient.KernelResourceRequest request = toResourceRequest(merged,
-                                                        vehicleId);
+                                                        tuple.getT1());
                                         return client.patchResource(vehicleId.toString(), request)
                                                         .mapNotNull(VehicleApiClient.KernelResourceEnvelope::data)
                                                         .map(res -> mergeResourceIntoVehicle(res, merged))
@@ -199,6 +201,23 @@ public class VehicleAdapter implements VehicleRepositoryPort {
         // --- Helpers ---------------------------------------------------------------
 
         /**
+         * Espace Kernel (organisation freelance + agence) du chauffeur connecté. Sans lui, on ne crée rien :
+         * message clair plutôt qu'une ressource rattachée à une autre organisation.
+         */
+        private Mono<KernelSpace> currentSpace() {
+                return org.springframework.security.core.context.ReactiveSecurityContextHolder.getContext()
+                                .mapNotNull(ctx -> ctx.getAuthentication() == null ? null
+                                                : ctx.getAuthentication().getName())
+                                .map(UUID::fromString)
+                                .switchIfEmpty(Mono.error(new KernelSpaceNotReadyException(
+                                                "Connectez-vous pour enregistrer un véhicule.")))
+                                .flatMap(userId -> kernelSpaceRepository.findByUserId(userId)
+                                                .defaultIfEmpty(KernelSpace.notStarted(userId)))
+                                .flatMap(space -> space.isReady() ? Mono.just(space)
+                                                : Mono.error(new KernelSpaceNotReadyException(space.explain())));
+        }
+
+        /**
          * Affecte la ressource à l'acteur Kernel du chauffeur connecté (claim actorId de son JWT,
          * déjà vérifié par JwtAuthenticationManager). Non bloquant : le véhicule reste créé.
          */
@@ -206,7 +225,7 @@ public class VehicleAdapter implements VehicleRepositoryPort {
                 return org.springframework.security.core.context.ReactiveSecurityContextHolder.getContext()
                                 .mapNotNull(ctx -> ctx.getAuthentication() == null ? null
                                                 : actorIdFromJwt(String.valueOf(ctx.getAuthentication().getCredentials())))
-                                // les JWT du tenant cad65f4e ne portent pas actorId : repli sur GET /api/users/me
+                                // un JWT sans claim actorId : repli sur GET /api/users/me
                                 .switchIfEmpty(Mono.defer(() -> authApiClient.getMe()
                                                 .mapNotNull(env -> env == null || env.data() == null ? null
                                                                 : env.data().actorId())));
@@ -272,10 +291,10 @@ public class VehicleAdapter implements VehicleRepositoryPort {
         }
 
         /**
-         * Construit le payload Kernel à partir du véhicule enrichi
-         * (organizationId/agencyId/resourceCode fixes, injectés serveur).
+         * Construit le payload Kernel à partir du véhicule enrichi : organisation et agence du chauffeur,
+         * resourceCode dérivé de l'immatriculation (injectés serveur, jamais fournis par le front).
          */
-        private VehicleApiClient.KernelResourceRequest toResourceRequest(Vehicle v, UUID existingId) {
+        private VehicleApiClient.KernelResourceRequest toResourceRequest(Vehicle v, KernelSpace space) {
                 String name = (v.brand() != null && !v.brand().isBlank()) ? v.brand() : v.vehicleMakeId();
                 String category = v.vehicleModelId();
                 String serialNumber = (v.vehicleSerialNumber() != null && !v.vehicleSerialNumber().isBlank())
@@ -283,8 +302,8 @@ public class VehicleAdapter implements VehicleRepositoryPort {
                                 : v.registrationNumber();
 
                 return new VehicleApiClient.KernelResourceRequest(
-                                organizationId,
-                                agencyId,
+                                space.organizationId().toString(),
+                                space.agencyId().toString(),
                                 resourceCode(v.registrationNumber()),
                                 name,
                                 category,

@@ -111,10 +111,26 @@ application:
   kernel:
     client-id: ${KERNEL_CLIENT_ID}
     api-key: ${KERNEL_API_KEY}
+    # Tenant par défaut du Kernel ; plus de compte de service (voir application.yml)
+    tenant-id: ${APPLICATION_KERNEL_TENANT_ID:11111111-1111-1111-1111-111111111111}
+    space:
+      organization-service: ${KERNEL_ORGANIZATION_SERVICE:TRANSPORT}
+      legal-form: ${KERNEL_ORGANIZATION_LEGAL_FORM:}
+      services: ${KERNEL_ORGANIZATION_SERVICES:RESOURCE,NOTIFICATION}
+      owner-role-code: ${KERNEL_OWNER_ROLE_CODE:ORGANIZATION_ADMIN}
+      provisioning-timeout: ${KERNEL_SPACE_PROVISIONING_TIMEOUT:30s}
 
   auth:
     mode: remote
-    url: https://kernel-core.yowyob.com/kernel-api
+    url: ${KERNEL_API_URL:https://kernel-core.yowyob.com/kernel-api}
+
+  # Connexion / inscription par YowAuth (voir application.yml). Déploiement : web https://ridngo-dev.yowyob.com,
+  # API https://ridngo-dev.yowyob.com/ride-api (le préfixe /ride-api est retiré avant le serveur).
+  sso:
+    portal-url: ${YOWAUTH_URL:https://auth.yowyob.com}
+    redirect-uris: ${YOWAUTH_REDIRECT_URIS:https://ridngo-dev.yowyob.com/auth/callback,https://ridngo-dev.yowyob.com/ride-api/api/v1/auth/sso/mobile-callback}
+    mobile-app-redirect: ${YOWAUTH_MOBILE_APP_REDIRECT:ridngo://auth/callback}
+    pending-ttl: ${YOWAUTH_PENDING_TTL:15m}
 
   fare:
     mode: remote
@@ -124,7 +140,6 @@ application:
   notification:
     mode: http
     url: https://traefikdev.yowyob.com/notification
-    service-token: ${NOTIFICATION_SERVICE_TOKEN}
     templates:
       new-offer: 12
       driver-applied: 13
@@ -184,14 +199,6 @@ application:
       # Dead Letter Topics — messages en erreur après épuisement des retries
       offer-created-dlt: yowyob.ride.offer.created.DLT
       trip-requested-dlt: yowyob.ride.trip.requested.DLT
-
-    notification-registration:
-      name: "Ride and Go"
-      email:
-        host: ${SMTP_HOST:smtp.gmail.com}
-        port: ${SMTP_PORT:587}
-        username: ${SMTP_USERNAME}
-        password: ${SMTP_PASSWORD}
 
     notification-service:
       template:

@@ -13,6 +13,7 @@ import { useI18n } from '../../src/i18n';
 import { userService } from '../../src/services/userService';
 import { Spacing, Radius } from '../../src/types/theme';
 import { tr } from '../../src/i18n';
+import { KernelSpaceCard } from '../../src/components/KernelSpaceCard';
 
 export default function ProfileScreen() {
   const { user, logout } = useAuth();
@@ -137,6 +138,9 @@ export default function ProfileScreen() {
             <Text style={[styles.roleText, { color: Colors.orange }]}>PASSAGER</Text>
           </View>
         </View>
+
+        {/* Organisation freelance + agence Kernel de l'utilisateur */}
+        <KernelSpaceCard />
 
         {/* Apparence */}
         <View style={styles.section}>

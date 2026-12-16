@@ -11,9 +11,9 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'react-hot-toast';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { clearOfflineCache } from '@/components/providers/QueryProvider';
-import { clearSession } from '@/lib/session';
+import { logout as logoutEverywhere } from '@/lib/auth';
 import { tr } from '@/lib/i18n';
+import KernelSpaceCard from '@/components/profile/KernelSpaceCard';
 
 export default function ProfilePage() {
   const queryClient = useQueryClient();
@@ -140,8 +140,7 @@ export default function ProfilePage() {
 
   const handleLogout = () => {
     if (confirm(tr("Voulez-vous vraiment vous déconnecter ?"))) {
-      clearSession();
-      clearOfflineCache().finally(() => { window.location.href = "/"; });
+      logoutEverywhere();
     }
   };
 
@@ -202,6 +201,9 @@ export default function ProfilePage() {
                  <ChevronRight size={14} />
                </button>
             </div>
+
+            {/* Organisation freelance + agence Kernel de l'utilisateur */}
+            <KernelSpaceCard />
 
             {/* INFO COMPLÉMENTAIRES (Spécifiques Driver) */}
             {driverData && (

@@ -1,0 +1,170 @@
+# Contrat SSO Yowyob — connexion de tous les fronts par YowAuth
+
+> **Guide d'intégration pour les équipes : page publique `/docs/sso`** (`https://auth-dev.yowyob.com/docs/sso`
+> en développement). C'est lui qu'il faut envoyer aux équipes : ce dépôt est privé. Ce fichier-ci reste
+> la référence technique du contrat.
+>
+> Le module `sdk/yowauth-sso.ts` est publié en `public/sdk/yowauth-sso.txt` (téléchargé sous le nom
+> `yowauth-sso.ts`). **Toute modification de l'un doit être reportée dans l'autre.**
+
+Aucun front ne gère plus lui-même la connexion ni l'inscription. Ses boutons **Connexion** et
+**Créer un compte** envoient l'utilisateur sur YowAuth ; YowAuth fait tout le parcours (mot de
+passe, code MFA, vérification de l'email, choix de l'espace et de l'organisation) puis renvoie
+l'utilisateur sur la page d'origine, connecté.
+
+Le contrat est le standard **OAuth 2.0, code d'autorisation + PKCE** (RFC 6749 §4.1, RFC 7636),
+selon les recommandations de sécurité de la RFC 9700.
+
+## Déroulé
+
+```
+Navigateur            Front (BFF)                    YowAuth (portail)          Noyau
+    │ clic Connexion       │                                │                        │
+    │─────────────────────>│ state + verifier PKCE          │                        │
+    │                      │ (cookie HttpOnly)              │                        │
+    │<─ 302 /authorize?client_id&redirect_uri&state&code_challenge ──────────────────│
+    │──────────────────────────────────────────────────────>│                        │
+    │                      │        connexion / MFA / choix │                        │
+    │                      │        de l'organisation       │ POST /api/auth/authorize
+    │                      │                                │───────────────────────>│
+    │                      │                                │<──── code (60 s) ──────│
+    │<─ 302 redirect_uri?code&state ────────────────────────│                        │
+    │─────────────────────>│ vérifie state                  │                        │
+    │                      │ POST /oauth2/token (clé + code + verifier) ─────────────>│
+    │                      │<──────────── access_token, refresh_token, tenant_id… ────│
+    │<── session du front ─│                                │                        │
+```
+
+Si l'utilisateur est déjà connecté à YowAuth (il vient d'un autre front), l'étape « connexion »
+est sautée : il revient sur le front sans rien ressaisir.
+
+## Ce qu'un front doit faire
+
+### 1. Être déclaré
+
+- Une **application cliente** (identifiant + clé), comme aujourd'hui.
+- Son **adresse de retour**, déclarée par un administrateur plateforme :
+
+  ```http
+  PUT /api/client-applications/{clientApplicationId}/redirect-uris
+  { "redirectUris": ["https://stockman-dev.yowyob.com/auth/callback"] }
+  ```
+
+  Comparaison **exacte** (ni préfixe, ni joker), https obligatoire (http toléré pour `localhost`),
+  pas de fragment `#`. Une application qui n'a pas d'adresse déclarée ne peut pas utiliser le SSO.
+
+### 2. Variables d'environnement (jamais en dur)
+
+| Variable | Exemple (dev) | Rôle |
+|---|---|---|
+| `YOWAUTH_URL` | `https://auth-dev.yowyob.com` | Portail |
+| `KSM_BASE_URL` | `http://kernel-core-kernel-layer-1:8080` | Noyau, lu côté serveur |
+| `KSM_CLIENT_ID` / `KSM_CLIENT_SECRET` | — | Application cliente du front |
+| `YOWAUTH_REDIRECT_URI` | `https://stockman-dev.yowyob.com/auth/callback` | Adresse déclarée |
+
+### 3. Trois routes serveur
+
+Copier `sdk/yowauth-sso.ts` (Node 18+, aucune dépendance) dans le BFF du front.
+
+```ts
+// GET /api/auth/sso/start?prompt=create   (boutons « Connexion » / « Créer un compte »)
+const { url, pending } = startLogin(config, { prompt });
+// pending = { state, verifier } → cookie HttpOnly, Secure, SameSite=Lax, 10 min, chemin /auth/callback
+return redirect(url);
+
+// GET /auth/callback   (= YOWAUTH_REDIRECT_URI)
+const tokens = await handleCallback(config, url.searchParams, pendingFromCookie);
+// supprimer le cookie, ouvrir la session du front avec tokens.accessToken / refreshToken,
+// tokens.tenantId / tokens.organizationId : le contexte choisi sur YowAuth.
+return redirect("/");
+
+// POST /api/auth/logout
+// 1. POST {KSM_BASE_URL}/api/auth/logout (Bearer + refreshToken) : le noyau révoque tout ;
+// 2. détruire la session du front ;
+// 3. renvoyer le navigateur sur logoutUrl(config, "https://stockman-dev.yowyob.com/").
+```
+
+`SameSite=Lax` (et non `Strict`) est **nécessaire** pour le cookie de l'étape 1 : le retour depuis
+YowAuth est une navigation venant d'un autre site.
+
+Les jetons obtenus sont **exactement** ceux d'une connexion par formulaire : appels au noyau,
+rafraîchissement (`POST /api/auth/refresh`) et permissions ne changent pas.
+
+## Référence des points d'entrée
+
+### Portail — `GET {YOWAUTH_URL}/authorize`
+
+| Paramètre | Obligatoire | Valeur |
+|---|---|---|
+| `response_type` | oui | `code` |
+| `client_id` | oui | identifiant de l'application cliente |
+| `redirect_uri` | oui | adresse déclarée, à l'identique |
+| `state` | oui | aléatoire, ≤ 512 caractères, vérifié au retour |
+| `code_challenge` | oui | `BASE64URL(SHA256(verifier))` |
+| `code_challenge_method` | oui | `S256` (`plain` refusé) |
+| `prompt` | non | `login` : redemander la connexion ; `create` : ouvrir la création de compte ; `none` : ne rien afficher, erreur si non connecté |
+| `scope`, `nonce` | non | conservés avec le code |
+
+Retour : `redirect_uri?code=…&state=…`. Une demande invalide (client inconnu, adresse non
+déclarée, PKCE absent) **n'est pas renvoyée** au front : YowAuth affiche l'erreur, pour ne jamais
+rediriger vers une adresse que le noyau n'a pas validée.
+
+### Portail — `GET {YOWAUTH_URL}/logout?post_logout_redirect_uri=…`
+
+Ferme la session YowAuth. Le retour n'est suivi que vers une application à laquelle ce navigateur
+a été connecté par YowAuth ; sinon une page « Vous êtes déconnecté » s'affiche.
+
+### Noyau — `POST /oauth2/token` (échange du code, serveur à serveur)
+
+`application/x-www-form-urlencoded`, client authentifié par `client_id`/`client_secret` dans le
+corps (`client_secret_post`, ce que fait `sdk/yowauth-sso.ts`). `Basic` est aussi accepté, mais le
+noyau n'y décode pas l'encodage URL : à éviter si la clé contient `+`, `/` ou `=`.
+
+```
+grant_type=authorization_code&client_id=…&client_secret=…&code=…&redirect_uri=…&code_verifier=…
+```
+
+Réponse 200 (`Cache-Control: no-store`) :
+
+```json
+{ "access_token": "…", "token_type": "Bearer", "expires_in": 900,
+  "refresh_token": "…", "refresh_expires_in": 1209600, "scope": "openid",
+  "tenant_id": "…", "organization_id": "…", "user_id": "…" }
+```
+
+Erreurs (RFC 6749 §5.2) : `invalid_client` (401, clé fausse), `invalid_grant` (400 : code inconnu,
+expiré, déjà utilisé, émis pour un autre client, adresse de retour différente, PKCE faux),
+`invalid_request` (400 : paramètre manquant).
+
+### Noyau — `POST /api/auth/authorize` (réservé au portail)
+
+Appelé par YowAuth avec **sa** clé et le jeton de l'utilisateur. Refusé (`access_denied`, 403)
+pour toute application qui n'est pas déclarée portail (`IWM_AUTH_SSO_PORTAL_CLIENT_IDS`).
+
+## Garanties de sécurité
+
+Un code intercepté est inutilisable :
+
+- **usage unique** : consommé atomiquement à l'échange ; un code présenté avec une mauvaise preuve
+  est brûlé ;
+- **60 secondes** de validité ;
+- **lié au front** : seul le client à qui il est destiné peut l'échanger, avec sa clé ;
+- **lié à l'adresse de retour** et au **vérificateur PKCE**, que seul le serveur du front connaît ;
+- **jamais stocké en clair** : le noyau ne garde que son empreinte SHA-256.
+
+Aucun jeton ne transite dans une URL. Le jeton remis au front porte le statut d'administration et
+le MFA exactement comme une connexion par formulaire : le SSO n'est pas un contournement.
+
+## Configuration
+
+**Noyau** : `IWM_AUTH_SSO_PORTAL_CLIENT_IDS` (identifiant client de YowAuth ; vide = SSO fermé),
+`IWM_AUTH_SSO_AUTHORIZATION_CODE_TTL` (défaut `60s`), `IWM_AUTH_SSO_AUTHORIZATION_ENDPOINT`
+(`{YOWAUTH_URL}/authorize`, publié dans `/.well-known/openid-configuration`).
+
+**YowAuth** : rien de nouveau (`KSM_BACKEND_URL`, `KSM_CLIENT_ID`, `KSM_CLIENT_KEY`).
+
+## Migration
+
+L'ancien passage `/api/handoff` (codes en mémoire du portail, échangeables sans la clé du front)
+reste actif le temps que les fronts migrent, puis sera supprimé. Il ne doit plus être utilisé pour
+un nouveau front.

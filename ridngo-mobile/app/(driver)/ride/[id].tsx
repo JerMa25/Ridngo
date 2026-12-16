@@ -22,7 +22,8 @@ import { Spacing, Radius } from '../../../src/types/theme';
 import { RideResponse } from '../../../src/types/api';
 import api from '../../../src/services/api';
 import { RideChat } from '../../../src/components/RideChat';
-import { tr } from '../../../src/i18n';
+import { tr } from '../../../src/i18n';
+import { mapSource, OSM_TILE_LAYER, MAP_ATTRIBUTION_CSS } from '../../../src/services/mapTiles';
 
 const { height: SCREEN_H } = Dimensions.get('window');
 type RideState = 'CREATED' | 'ONGOING' | 'COMPLETED' | 'CANCELLED';
@@ -47,10 +48,10 @@ function buildMapHTML(
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style>
+<style>${MAP_ATTRIBUTION_CSS}html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style>
 </head><body><div id="map"></div><script>
 var map=L.map('map',{zoomControl:false,attributionControl:false}).setView([${lat},${lon}],14);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+${OSM_TILE_LAYER}
 var orangeIcon=L.divIcon({html:'<div style="width:14px;height:14px;border-radius:50%;background:#FF8C00;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',iconSize:[14,14],iconAnchor:[7,7],className:''});
 var carIcon=L.divIcon({html:'<div style="width:32px;height:32px;border-radius:8px;background:#22304A;border:2px solid #FF8C00;display:flex;align-items:center;justify-content:center;font-size:16px;line-height:32px;text-align:center">&#128663;</div>',iconSize:[32,32],iconAnchor:[16,16],className:''});
 var destIcon=L.divIcon({html:'<div style="width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #FF8C00;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',iconSize:[14,14],iconAnchor:[7,7],className:''});
@@ -270,7 +271,7 @@ export default function DriverRideScreen() {
     <SafeAreaView style={[s.safe, { backgroundColor: Colors.background }]} edges={['top', 'bottom', 'left', 'right']}>
       {/* Carte */}
       <View style={{ height: SCREEN_H * 0.42, position: 'relative' }}>
-        <WebView key={mapKey} source={{ html: mapHTML }}
+        <WebView key={mapKey} source={mapSource(mapHTML)}
           style={{ flex: 1 }} javaScriptEnabled domStorageEnabled scrollEnabled={false} />
         <View style={[s.statePill, { backgroundColor: cfg.bg }]}>
           <View style={[s.stateDot, { backgroundColor: cfg.color }]} />

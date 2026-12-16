@@ -2,33 +2,26 @@ package com.yowyob.rideandgo.domain.ports.in;
 
 import com.yowyob.rideandgo.domain.model.enums.RoleType;
 import com.yowyob.rideandgo.domain.ports.out.AuthPort;
-import org.springframework.http.codec.multipart.FilePart; // Import requis
 import reactor.core.publisher.Mono;
-import java.util.List;
 
+/** Connexion RidnGo par YowAuth (Yowyob One ID) : le front n'a plus ni formulaire ni mot de passe. */
 public interface AuthUseCase {
-    Mono<AuthPort.AuthResponse> login(String principal, String password);
+
+    /**
+     * Prépare le départ vers YowAuth. prompt : null (connexion), "login" (reconnexion forcée) ou "create"
+     * (inscription) ; role : rôle choisi avant l'inscription, appliqué au retour.
+     */
+    Mono<SsoStart> startSso(String redirectUri, String prompt, RoleType role);
+
+    /** Retour de YowAuth : échange du code, compte RidnGo, espace Kernel et rôles RidnGo. */
+    Mono<AuthPort.AuthResponse> completeSso(String state, String code);
 
     Mono<AuthPort.AuthResponse> refreshToken(String refreshToken);
 
-    Mono<AuthPort.AuthResponse> confirmLoginMfa(String mfaToken, String code);
+    /** Révoque la session Kernel et rend l'URL de déconnexion du portail YowAuth. */
+    Mono<String> logout(String accessToken, String refreshToken, String returnTo);
 
-    Mono<AuthPort.CaptchaChallenge> captcha();
-
-    Mono<Void> resendEmailVerification(String principal);
-    
-    Mono<Void> resetPassword(String email);
-
-    Mono<AuthPort.AuthResponse> register(
-        String username, 
-        String email, 
-        String password, 
-        String phone, 
-        String firstName, 
-        String lastName,
-        List<RoleType> roles,
-        FilePart photo, // ✅ Ajout ici
-        String captchaToken,
-        String captchaAnswer
-    );
+    /** state : à garder par le front et à comparer au state du retour (protection contre la falsification). */
+    record SsoStart(String authorizeUrl, String state) {
+    }
 }

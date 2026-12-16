@@ -8,8 +8,7 @@ import { Navbar } from './Navbar';
 import { AppShell } from './AppShell';
 import { PUBLIC } from './RouteGuard';
 import { useGeolocation } from '@/hooks/useGeolocation';
-import { clearOfflineCache } from '@/components/providers/QueryProvider';
-import { clearSession } from '@/lib/session';
+import { logout as logoutEverywhere } from '@/lib/auth';
 
 /** Pages publiques : barre du haut ; une fois connecté : sidebar (ordinateur) ou onglets en bas (téléphone). */
 export const NavbarWrapper = () => {
@@ -33,15 +32,11 @@ export const NavbarWrapper = () => {
   }, [pathname]); // Se déclenche au changement de page pour rafraîchir le user
 
   if (!mounted) return null;
-  if (pathname === '/login' || pathname === '/register') return null;
+  if (pathname === '/login' || pathname === '/register' || pathname === '/auth/callback') return null;
 
   if (user && !PUBLIC.includes(pathname)) {
-    const logout = () => {
-      clearSession();
-      setUser(null);
-      // rechargement complet : vide aussi le cache React Query en mémoire
-      clearOfflineCache().finally(() => { window.location.href = '/'; });
-    };
+    // révoque la session Kernel puis ferme aussi la session Yowyob One ID (rechargement complet)
+    const logout = () => { logoutEverywhere(); };
     return <AppShell user={user} theme={theme} setTheme={setTheme} location={location} onLogout={logout} />;
   }
 

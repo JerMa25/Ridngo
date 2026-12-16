@@ -19,7 +19,8 @@ import { DriverProfileSheet } from '../../src/components/DriverProfileSheet';
 import { rideService, clearPassengerRideData } from '../../src/services/rideService';
 import { Spacing, Radius } from '../../src/types/theme';
 import { Location, OfferResponse, Bid } from '../../src/types/api';
-import { tr } from '../../src/i18n';
+import { tr } from '../../src/i18n';
+import { mapSource, OSM_TILE_LAYER, MAP_ATTRIBUTION_CSS } from '../../src/services/mapTiles';
 
 // ─────────────────────────────────────────────
 // TYPES
@@ -137,7 +138,7 @@ const buildMapHTML = (
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>
+<style>${MAP_ATTRIBUTION_CSS}
   html,body,#map { margin:0; padding:0; width:100%; height:100%; background:#1a1a1a; }
   .poi-icon-inner {
     width: 12px; height: 12px;
@@ -153,7 +154,7 @@ const buildMapHTML = (
 var map = L.map('map', {zoomControl: false, attributionControl: false})
   .setView([${centerLat}, ${centerLon}], ${zoom});
 
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+${OSM_TILE_LAYER}
 
 // Marqueur départ : épingle orange (pin SVG)
 var orangeIcon = L.divIcon({
@@ -628,7 +629,7 @@ export default function RideScreen() {
       <View style={styles.mapContainer}>
         <WebView
           key={mapKey}
-          source={{ html: mapHTML }}
+          source={mapSource(mapHTML)}
           style={styles.map}
           javaScriptEnabled
           domStorageEnabled

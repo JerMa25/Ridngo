@@ -7,8 +7,7 @@ import { Sun, Moon, ArrowLeft, Bell, Car, ShieldAlert, LogOut, AlertTriangle, Ma
 import { UserLocation } from '@/utils/geolocation';
 import { userService } from '@/lib/userService';
 import { motion, AnimatePresence } from 'framer-motion';
-import { clearOfflineCache } from '@/components/providers/QueryProvider';
-import { clearSession } from '@/lib/session';
+import { logout as logoutEverywhere } from '@/lib/auth';
 import { useI18n, LangSwitch } from '@/lib/i18n';
 import { tr } from '@/lib/i18n';
 
@@ -70,7 +69,7 @@ export const LogoutConfirmModal = ({ onConfirm, onCancel }: { onConfirm: () => v
   );
 };
 
-export const Navbar = ({ theme, setTheme, user, setUser, location, isLoadingLocation }: any & {
+export const Navbar = ({ theme, setTheme, user, location, isLoadingLocation }: any & {
   location?: UserLocation | null;
   isLoadingLocation?: boolean;
 }) => {
@@ -92,11 +91,9 @@ export const Navbar = ({ theme, setTheme, user, setUser, location, isLoadingLoca
   }, [user, pathname]);
 
   const handleLogout = () => {
-    clearSession();
-    setUser(null);
     setShowLogoutModal(false);
-    // rechargement complet : vide aussi le cache React Query en mémoire
-    clearOfflineCache().finally(() => { window.location.href = '/'; });
+    // révoque la session Kernel puis ferme aussi la session Yowyob One ID (rechargement complet)
+    logoutEverywhere();
   };
 
   return (

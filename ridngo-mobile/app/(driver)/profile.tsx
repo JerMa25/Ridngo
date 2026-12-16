@@ -13,6 +13,7 @@ import { useI18n } from '../../src/i18n';
 import { driverService, userService } from '../../src/services/userService';
 import { Spacing, Radius } from '../../src/types/theme';
 import { tr } from '../../src/i18n';
+import { KernelSpaceCard } from '../../src/components/KernelSpaceCard';
 
 export default function DriverProfileScreen() {
   const { user, logout } = useAuth();
@@ -243,6 +244,9 @@ export default function DriverProfileScreen() {
             </View>
           </View>
         )}
+
+        {/* Organisation freelance + agence Kernel de l'utilisateur */}
+        <KernelSpaceCard />
 
         {/* Apparence */}
         <View style={styles.section}>

@@ -2,7 +2,6 @@ package com.yowyob.rideandgo.infrastructure.adapters.inbound.rest;
 
 import com.yowyob.rideandgo.domain.exception.AuthenticationFailedException;
 import com.yowyob.rideandgo.domain.exception.OfferNotFoundException;
-import com.yowyob.rideandgo.domain.exception.UserAlreadyExistsException;
 import com.yowyob.rideandgo.domain.exception.OfferStatutNotMatchException;
 
 import org.springframework.http.HttpStatus;
@@ -25,15 +24,6 @@ public class GlobalExceptionHandler {
         return problemDetail;
     }
 
-    @ExceptionHandler(com.yowyob.rideandgo.domain.exception.MfaRequiredException.class)
-    public org.springframework.http.ResponseEntity<java.util.Map<String, String>> handleMfaRequired(
-            com.yowyob.rideandgo.domain.exception.MfaRequiredException e) {
-        return org.springframework.http.ResponseEntity.status(HttpStatus.ACCEPTED).body(java.util.Map.of(
-                "nextStep", "CONFIRM_MFA",
-                "mfaToken", e.getMfaToken(),
-                "channel", e.getChannel() == null ? "EMAIL" : e.getChannel()));
-    }
-
     @ExceptionHandler(IllegalStateException.class)
     public ProblemDetail handleIllegalState(IllegalStateException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
@@ -49,19 +39,6 @@ public class GlobalExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
-    @ExceptionHandler(UserAlreadyExistsException.class)
-    public ProblemDetail handleUserAlreadyExists(UserAlreadyExistsException e) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
-    }
-
-    @ExceptionHandler(com.yowyob.rideandgo.domain.exception.InvalidRegistrationDataException.class)
-    public ProblemDetail handleInvalidRegistrationData(
-            com.yowyob.rideandgo.domain.exception.InvalidRegistrationDataException e) {
-        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
-        problemDetail.setTitle("Données d'inscription invalides");
-        return problemDetail;
-    }
-
     @ExceptionHandler(com.yowyob.rideandgo.domain.exception.WalletNotFoundException.class)
     public ProblemDetail handleWalletNotFound(com.yowyob.rideandgo.domain.exception.WalletNotFoundException e) {
         ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
@@ -73,6 +50,22 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleDriverNotValidated(
             com.yowyob.rideandgo.domain.exception.DriverProfileNotValidatedException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
+    }
+
+    // Organisation freelance / agence Kernel de l'utilisateur pas encore utilisable (validation en attente...)
+    @ExceptionHandler(com.yowyob.rideandgo.domain.exception.KernelSpaceNotReadyException.class)
+    public ProblemDetail handleKernelSpaceNotReady(
+            com.yowyob.rideandgo.domain.exception.KernelSpaceNotReadyException e) {
+        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+        problemDetail.setTitle("Espace Yowyob non prêt");
+        return problemDetail;
+    }
+
+    // Identifiants client RidnGo refusés par le Kernel : problème de configuration serveur, pas de l'utilisateur
+    @ExceptionHandler(com.yowyob.rideandgo.domain.exception.KernelClientRejectedException.class)
+    public ProblemDetail handleKernelClientRejected(
+            com.yowyob.rideandgo.domain.exception.KernelClientRejectedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
     }
 
     // Kernel / services externes injoignables : 503 explicite au lieu d'un 500 générique

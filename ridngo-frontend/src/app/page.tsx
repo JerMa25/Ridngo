@@ -10,6 +10,7 @@ import fr from '@/dictionaries/fr.json';
 import { LandingOffers } from '@/components/home/LandingOffers';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
+import { logout as logoutEverywhere } from '@/lib/auth';
 
 export default function LandingPage() {
   const router = useRouter();
@@ -46,11 +47,8 @@ export default function LandingPage() {
 
   if (!mounted) return null;
 
-  const handleLogout = () => {
-    localStorage.removeItem('user');
-    setUser(null);
-    window.location.href = "/";
-  };
+  // révoque la session Kernel puis ferme aussi la session Yowyob One ID
+  const handleLogout = () => { logoutEverywhere(); };
 
   return (
     <div className="min-h-screen font-sans text-foreground overflow-x-hidden selection:bg-orange-btn selection:text-white">
