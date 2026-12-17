@@ -35,7 +35,8 @@ import java.util.regex.Pattern;
  * tuiles, recherche de lieux, géocodage, itinéraires et suivi de position, pour le web et le mobile.
  *
  * Si la plateforme refuse l'application (identifiants) ou ne répond pas, elle n'est plus appelée pendant
- * une minute : sans ça, chaque tuile de chaque carte refaisait un appel voué à l'échec.
+ * une minute : sans ça, chaque tuile de chaque carte refaisait un appel voué à l'échec. Les tuiles ont leur
+ * propre pause : une tuile en échec ne coupe ni la recherche ni les itinéraires.
  */
 @Slf4j
 @Service
@@ -60,6 +61,7 @@ public class MapGatewayService {
     private final WebClient mapRawWebClient;
     private final ObjectMapper objectMapper;
     private final AtomicReference<Instant> pausedUntil = new AtomicReference<>(Instant.EPOCH);
+    private final AtomicReference<Instant> tilesPausedUntil = new AtomicReference<>(Instant.EPOCH);
 
     public MapGatewayService(
             MapApiClient mapApiClient,
@@ -206,7 +208,7 @@ public class MapGatewayService {
         if (!validTile(tileSetId, z, x, y)) {
             return Mono.just(ResponseEntity.badRequest().build());
         }
-        if (paused()) {
+        if (paused(tilesPausedUntil)) {
             return Mono.just(unavailableTile());
         }
         return mapRawWebClient.get()
@@ -215,22 +217,31 @@ public class MapGatewayService {
                     HttpStatusCode status = resp.statusCode();
                     if (status.is2xxSuccessful()) {
                         MediaType type = resp.headers().contentType().orElse(MediaType.APPLICATION_OCTET_STREAM);
+                        // tuiles vectorielles (.pbf) souvent stockées compressées : l'encodage suit les octets
+                        String encoding = resp.headers().asHttpHeaders().getFirst(HttpHeaders.CONTENT_ENCODING);
                         return resp.bodyToMono(byte[].class)
-                                .map(bytes -> ResponseEntity.ok()
-                                        .contentType(type)
-                                        .header(HttpHeaders.CACHE_CONTROL, "public, max-age=3600")
-                                        .body(bytes))
+                                .map(bytes -> {
+                                    ResponseEntity.BodyBuilder ok = ResponseEntity.ok()
+                                            .contentType(type)
+                                            .header(HttpHeaders.CACHE_CONTROL, "public, max-age=3600");
+                                    if (encoding != null && !encoding.isBlank()) {
+                                        ok.header(HttpHeaders.CONTENT_ENCODING, encoding);
+                                    }
+                                    return ok.body(bytes);
+                                })
                                 .defaultIfEmpty(ResponseEntity.noContent().build());
                     }
                     if (status.value() == 404 || status.value() == 204) { // pas de tuile ici : rien à afficher
                         return resp.releaseBody().thenReturn(ResponseEntity.<byte[]>status(status).build());
                     }
-                    noteFailure("tile", status.value(), "HTTP " + status.value());
-                    return resp.releaseBody().thenReturn(unavailableTile());
+                    return resp.bodyToMono(String.class).defaultIfEmpty("")
+                            .doOnNext(body -> noteFailure(tilesPausedUntil, "tile", status.value(),
+                                    "HTTP " + status.value() + " " + abbreviate(body)))
+                            .thenReturn(unavailableTile());
                 })
                 .timeout(CALL_TIMEOUT)
                 .onErrorResume(e -> {
-                    noteFailure("tile", statusOf(e), e.getMessage());
+                    noteFailure(tilesPausedUntil, "tile", statusOf(e), e.getMessage());
                     return Mono.just(unavailableTile());
                 });
     }
@@ -239,14 +250,14 @@ public class MapGatewayService {
 
     /** Position envoyée au suivi Yowyob ; jamais bloquant, ignoré si la carte est indisponible. */
     public Mono<Void> recordPosition(String subjectId, Double latitude, Double longitude) {
-        if (subjectId == null || latitude == null || longitude == null || paused()) {
+        if (subjectId == null || latitude == null || longitude == null || paused(pausedUntil)) {
             return Mono.empty();
         }
         String now = Instant.now().toString();
         return mapApiClient.recordPosition(new RecordPositionBody(subjectId, true, now, latitude, longitude, now, 10.0))
                 .timeout(CALL_TIMEOUT)
                 .onErrorResume(e -> {
-                    noteFailure("tracking", statusOf(e), e.getMessage());
+                    noteFailure(pausedUntil, "tracking", statusOf(e), detailOf(e));
                     return Mono.empty();
                 });
     }
@@ -268,14 +279,14 @@ public class MapGatewayService {
     // ─── Outils ────────────────────────────────────────────────────────────────
 
     private <T> Mono<T> call(String operation, Supplier<Mono<JsonNode>> request, TypeReference<T> type) {
-        if (paused()) {
+        if (paused(pausedUntil)) {
             return Mono.error(new MapUnavailableException());
         }
         return Mono.defer(request)
                 .timeout(CALL_TIMEOUT)
                 .flatMap(body -> Mono.justOrEmpty(convert(unwrap(body), type)))
                 .onErrorMap(e -> !(e instanceof MapUnavailableException), e -> {
-                    noteFailure(operation, statusOf(e), e.getMessage());
+                    noteFailure(pausedUntil, operation, statusOf(e), detailOf(e));
                     return new MapUnavailableException();
                 });
     }
@@ -295,26 +306,40 @@ public class MapGatewayService {
         return node == null || node.isNull() || node.isMissingNode() ? null : objectMapper.convertValue(node, type);
     }
 
-    private boolean paused() {
-        return Instant.now().isBefore(pausedUntil.get());
+    private static boolean paused(AtomicReference<Instant> until) {
+        return Instant.now().isBefore(until.get());
+    }
+
+    /** Message d'erreur avec la réponse de Yowyob Maps (errorCode, message) quand il y en a une. */
+    private static String detailOf(Throwable e) {
+        if (e instanceof WebClientResponseException w) {
+            return w.getStatusCode().value() + " " + abbreviate(w.getResponseBodyAsString());
+        }
+        return e.getMessage();
+    }
+
+    private static String abbreviate(String body) {
+        if (body == null) return "";
+        String flat = body.replaceAll("\\s+", " ").strip();
+        return flat.length() > 300 ? flat.substring(0, 300) + "…" : flat;
     }
 
     /** Refus de l'application, panne ou délai dépassé : pause d'une minute (une seule trace par pause). */
-    private void noteFailure(String operation, int status, String detail) {
+    private void noteFailure(AtomicReference<Instant> pause, String operation, int status, String detail) {
         boolean platformDown = status == 401 || status == 403 || status == 0 || status >= 500;
         if (!platformDown) {
             log.warn("Yowyob Maps {} refusé ({}) : {}", operation, status, detail);
             return;
         }
         Instant now = Instant.now();
-        Instant previous = pausedUntil.getAndUpdate(until -> until.isAfter(now) ? until : now.plus(PAUSE_AFTER_FAILURE));
+        Instant previous = pause.getAndUpdate(until -> until.isAfter(now) ? until : now.plus(PAUSE_AFTER_FAILURE));
         if (!previous.isAfter(now)) {
             if (status == 401 || status == 403) {
-                log.error("❌ Yowyob Maps refuse les identifiants de RidnGo (HTTP {}) : cartes indisponibles, "
-                        + "nouvel essai dans {} s. Vérifier KERNEL_CLIENT_ID / KERNEL_API_KEY.", status,
-                        PAUSE_AFTER_FAILURE.toSeconds());
+                log.error("❌ Yowyob Maps refuse RidnGo ({}, HTTP {}) : {} — nouvel essai dans {} s. Vérifier "
+                        + "l'application cliente (identifiants, service LOCATION_MAPS, espace).", operation, status,
+                        detail, PAUSE_AFTER_FAILURE.toSeconds());
             } else {
-                log.warn("Yowyob Maps injoignable ({} : {}) : nouvel essai dans {} s.", operation, detail,
+                log.warn("Yowyob Maps en échec ({} : {}) : nouvel essai dans {} s.", operation, detail,
                         PAUSE_AFTER_FAILURE.toSeconds());
             }
         }

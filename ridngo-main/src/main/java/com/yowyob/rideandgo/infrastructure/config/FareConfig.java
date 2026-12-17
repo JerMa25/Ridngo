@@ -29,7 +29,7 @@ public class FareConfig {
     @ConditionalOnProperty(name = "application.fare.mode", havingValue = "remote")
     public FareClientPort remoteFareAdapter(FareCalculatorClient client, 
                                            ReactiveCircuitBreakerFactory<?, ?> cbFactory) {
-        return new RemoteFareAdapter(client, cbFactory, fakeFareAdapter());
+        return new RemoteFareAdapter(client, cbFactory);
     }
 
     /**

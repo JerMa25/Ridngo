@@ -222,9 +222,38 @@ public class WebClientConfig {
                 .baseUrl(url)
                 .clientConnector(new ReactorClientHttpConnector(mapHttpClient))
                 .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(4 * 1024 * 1024))
-                .filter(kernelAuthFilter())
+                .filter(mapClientCredentials())
                 .filter(userBearerIfAny())
+                .filter(userOrganizationIfAny())
                 .build();
+    }
+
+    /**
+     * Identifiants de l'application seuls : pas de X-Tenant-Id. Yowyob Maps compare ce tenant à l'espace de
+     * l'application cliente et répond 403 TENANT_MISMATCH quand ils diffèrent ; le contexte de l'utilisateur
+     * passe par son jeton et son organisation.
+     */
+    private ExchangeFilterFunction mapClientCredentials() {
+        return (request, next) -> next.exchange(ClientRequest.from(request)
+                .headers(headers -> {
+                    headers.set("X-Client-Id", kernelClientId);
+                    headers.set("X-Api-Key", kernelApiKey);
+                })
+                .build());
+    }
+
+    /** Organisation de l'utilisateur connecté (kernel_spaces) quand elle existe, sans alerte sinon. */
+    private ExchangeFilterFunction userOrganizationIfAny() {
+        return (request, next) -> ReactiveSecurityContextHolder.getContext()
+                .mapNotNull(ctx -> ctx.getAuthentication() == null ? null : ctx.getAuthentication().getName())
+                .mapNotNull(WebClientConfig::uuidOrNull)
+                .flatMap(kernelSpaceRepository::findByUserId)
+                .mapNotNull(space -> space.organizationId() == null ? null
+                        : ClientRequest.from(request)
+                                .header("X-Organization-Id", space.organizationId().toString())
+                                .build())
+                .defaultIfEmpty(request)
+                .flatMap(next::exchange);
     }
 
     /** Jeton de l'utilisateur connecté s'il y en a un, sinon la requête part telle quelle (sans alerte). */

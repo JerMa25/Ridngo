@@ -1024,6 +1024,14 @@ const en: Record<string, string> = {
   "📍 Lieux populaires à Yaoundé": "📍 Popular places in Yaoundé",
   "🤝 Le prix est un contrat": "🤝 The price is a contract",
   "🤝 N'oubliez pas que le prix négocié est un contrat. Merci de payer directement le chauffeur.": "🤝 Remember that the negotiated price is a contract. Please pay the driver directly.",
+  "Estimation indisponible": "Estimate unavailable",
+  "Bienvenue sur Ride&Go": "Welcome to Ride&Go",
+  "Votre compte Yowyob est prêt. Comment voulez-vous utiliser Ride&Go ?": "Your Yowyob account is ready. How do you want to use Ride&Go?",
+  "Je suis passager": "I'm a passenger",
+  "Je suis chauffeur": "I'm a driver",
+  "Je transporte des passagers.": "I drive passengers.",
+  "Création de votre compte…": "Creating your account…",
+  "Cette connexion a expiré. Recommencez.": "This sign-in has expired. Start again.",
 };
 
 export default en;

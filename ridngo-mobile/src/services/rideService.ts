@@ -66,9 +66,7 @@ export const rideService = {
 
   estimateFare: async (depart: string, arrivee: string): Promise<FareResponse> => {
     const body = { depart, arrivee, heure: 'matin', meteo: 0, type_zone: 0, congestion_user: 1 };
-    console.log('[rideService] estimateFare:', body);
     const res = await api.post<FareResponse>('/api/v1/fares/estimate', body);
-    console.log('[rideService] estimateFare response:', res.data);
     return res.data;
   },
 

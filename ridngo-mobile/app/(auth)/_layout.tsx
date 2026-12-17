@@ -9,6 +9,7 @@ export default function AuthLayout() {
       <Stack.Screen name="login" />
       <Stack.Screen name="register" />
       <Stack.Screen name="auth/callback" />
+      <Stack.Screen name="choose-role" />
     </Stack>
   );
 }

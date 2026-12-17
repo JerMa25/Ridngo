@@ -9,6 +9,7 @@ import { Loader2, History } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
+import { mapService } from '@/lib/mapService';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { RideSearch } from './components/RideSearch';
@@ -144,6 +145,19 @@ export default function RidePage() {
     };
   }, [step]);
 
+  // Lieu choisi sur la carte (repli quand la recherche ne trouve rien) : départ d'abord, puis destination.
+  const handleMapPick = async (lat: number, lon: number) => {
+    const name = await mapService.reverseGeocode(lat, lon);
+    const point = { name, lat: lat.toString(), lon: lon.toString() };
+    if (!pickup) {
+      setPickup(point);
+      toast.success(tr("Départ placé sur la carte."));
+    } else {
+      setDest(point);
+      toast.success(tr("Destination placée sur la carte."));
+    }
+  };
+
   const handleEstimate = async () => {
     if (!pickup || !dest) { toast.error(tr("Choisissez un lieu de départ et une destination dans la liste.")); return; }
     if (pickup.lat === dest.lat && pickup.lon === dest.lon) { toast.error(tr("Le départ et la destination sont identiques.")); return; }
@@ -271,6 +285,7 @@ export default function RidePage() {
           pickup={pickup || (offer ? { lat: 4.05, lon: 9.70, name: offer.startPoint } : undefined)}
           destination={dest || (offer ? { lat: 4.06, lon: 9.71, name: offer.endPoint } : undefined)}
           partnerPos={tracking ? { lat: tracking.latitude, lon: tracking.longitude } : undefined}
+          onMapClick={step === 'search' ? handleMapPick : undefined}
         />
       </div>
     </div>

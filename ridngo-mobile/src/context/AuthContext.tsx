@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { authService, AuthResult } from '../services/auth';
 import { SsoOutcome, SsoRole } from '../services/sso';
@@ -16,6 +17,8 @@ interface AuthContextType {
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   setAsGuest: () => void;
+  /** Premier passage d'un compte Yowyob : profil choisi (passager ou chauffeur). */
+  chooseRole: (role: SsoRole) => Promise<AuthResult>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -48,21 +51,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const signIn = async (opts?: { create?: boolean; role?: SsoRole }) => {
-    const result = await authService.signIn(opts);
-    if (result.success) {
-      await loadUser();
+  /** Session ouverte : profil rechargé ; compte sans rôle : écran du choix de profil (rien à signaler ailleurs). */
+  const settle = async (result: AuthResult): Promise<AuthResult> => {
+    if (result.success) await loadUser();
+    if (result.needsRole) {
+      router.replace('/choose-role');
+      return { success: false, cancelled: true, needsRole: true };
     }
     return result;
   };
 
-  const openSession = async (outcome: SsoOutcome) => {
-    const result = await authService.openSession(outcome);
-    if (result.success) {
-      await loadUser();
-    }
-    return result;
-  };
+  const signIn = async (opts?: { create?: boolean; role?: SsoRole }) => settle(await authService.signIn(opts));
+
+  const openSession = async (outcome: SsoOutcome) => settle(await authService.openSession(outcome));
+
+  const chooseRole = async (role: SsoRole) => settle(await authService.chooseRole(role));
 
   const logout = async () => {
     await authService.logout();
@@ -79,7 +82,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, isGuest, signIn, openSession, logout, refreshUser, setAsGuest }}>
+    <AuthContext.Provider value={{ user, isLoading, isGuest, signIn, openSession, logout, refreshUser, setAsGuest, chooseRole }}>
       {children}
     </AuthContext.Provider>
   );

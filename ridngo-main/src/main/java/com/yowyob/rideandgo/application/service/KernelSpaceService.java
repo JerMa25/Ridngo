@@ -145,6 +145,8 @@ public class KernelSpaceService {
                     log.info("🧑‍💼 Création du business actor individuel de {}", profile.userId());
                     return kernel.createBusinessActor(profile);
                 }))
+                .doOnNext(actor -> log.info("🧑‍💼 Business actor {} de {} : statut de gouvernance {}", actor.id(),
+                        profile.userId(), actor.governanceStatus()))
                 .flatMap(actor -> repository.save(space.toBuilder().businessActorId(actor.id()).build())
                         .flatMap(saved -> gate(saved, actor.governanceStatus(), "Votre profil business Yowyob")));
     }

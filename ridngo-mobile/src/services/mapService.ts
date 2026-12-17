@@ -30,8 +30,13 @@ export interface ComputedRoute {
 
 const CLEAN_BASE = BASE_URL.replace(/\/$/, '');
 
-export function getYowyobTileUrl(tileSetId = 'default'): string {
+/** Jeu de tuiles vectorielles Yowyob (zoom 0 à 14), affiché par MapLibre avec le style de la plateforme. */
+export function getYowyobTileUrl(tileSetId = 'basemap'): string {
   return `${CLEAN_BASE}/api/v1/maps/tiles/tilesets/${encodeURIComponent(tileSetId)}/{z}/{x}/{y}`;
+}
+
+export function getYowyobStyleUrl(theme = 'LIGHT'): string {
+  return `${CLEAN_BASE}/api/v1/maps/tiles/styles/${theme}`;
 }
 
 export function getYowyobRouteUrl(): string {

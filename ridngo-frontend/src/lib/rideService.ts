@@ -17,19 +17,15 @@ export const rideService = {
       type_zone: 0,
       congestion_user: 1
     };
-    console.log('Estimating obje:', body);
 
     const response = await api.post<FareResponse>('/api/v1/fares/estimate', body);
-    console.log('Estimation reçue:', response.data);
 
     return response.data;
   },
 
   // 2. Publication (Mise à jour avec passengerPhone et departureTime)
   createOffer: async (data: CreateOfferRequest): Promise<OfferResponse> => {
-    console.log('Offre créée:', data);
     const response = await api.post<OfferResponse>('/api/v1/offers', data);
-    console.log('Offre post-créée:', response.data);
     return response.data;
   },
 
@@ -52,7 +48,6 @@ export const rideService = {
 
   // 3. Polling Bids (Passager)
   getOfferBids: async (offerId: string): Promise<OfferResponse> => {
-    console.log('getOfferBids', offerId);
     const response = await api.get<OfferResponse>(`/api/v1/offers/${offerId}/bids`);
     return response.data;
   },

@@ -139,6 +139,40 @@ class MapGatewayServiceTest {
     }
 
     @Test
+    void aFailedTileDoesNotPauseSearch() {
+        when(client.autocomplete(anyString(), any(), any())).thenReturn(Mono.just(node("""
+                [{"label":"Mvan","location":{"lat":3.82,"lon":11.52}}]""")));
+
+        StepVerifier.create(gateway.getTile("basemap", 13, 4357, 4008))
+                .assertNext(r -> assertThat(r.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE))
+                .verifyComplete();
+        StepVerifier.create(gateway.autocomplete("Mvan", null, null))
+                .assertNext(list -> assertThat(list).hasSize(1))
+                .verifyComplete();
+    }
+
+    @Test
+    void vectorTilesKeepTheirContentEncoding() {
+        WebClient gzipTiles = WebClient.builder()
+                .baseUrl("https://map.test")
+                .exchangeFunction(request -> Mono.just(ClientResponse.create(HttpStatus.OK)
+                        .header("Content-Type", "application/x-protobuf")
+                        .header("Content-Encoding", "gzip")
+                        .body("pbf")
+                        .build()))
+                .build();
+        MapGatewayService withGzip = new MapGatewayService(client, gzipTiles, json);
+
+        StepVerifier.create(withGzip.getTile("basemap", 13, 4357, 4008))
+                .assertNext(r -> {
+                    assertThat(r.getStatusCode()).isEqualTo(HttpStatus.OK);
+                    assertThat(r.getHeaders().getFirst("Content-Encoding")).isEqualTo("gzip");
+                    assertThat(r.getHeaders().getContentType().toString()).isEqualTo("application/x-protobuf");
+                })
+                .verifyComplete();
+    }
+
+    @Test
     void impossibleTilesAreRefusedWithoutCallingThePlatform() {
         for (Mono<ResponseEntity<byte[]>> tile : List.of(
                 gateway.getTile("default", 2, 4, 0),

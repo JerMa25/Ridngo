@@ -110,6 +110,12 @@ public class AuthController {
         return authUseCase.refreshToken(request.refreshToken());
     }
 
+    @PostMapping("/role")
+    @Operation(summary = "Premier passage d'un compte Yowyob : rôle choisi (passager ou chauffeur), puis session complète")
+    public Mono<AuthPort.AuthResponse> chooseRole(@RequestBody ChooseRoleRequest request) {
+        return authUseCase.chooseRole(request.refreshToken(), request.role());
+    }
+
     @PostMapping("/logout")
     @Operation(summary = "Révoque la session Kernel ; renvoie l'URL de déconnexion de YowAuth")
     public Mono<LogoutResponse> logout(
@@ -147,6 +153,9 @@ public class AuthController {
     }
 
     public record RefreshTokenDto(String refreshToken) {
+    }
+
+    public record ChooseRoleRequest(String refreshToken, RoleType role) {
     }
 
     /** returnTo : page RidnGo où revenir après la déconnexion de YowAuth (web). */

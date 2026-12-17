@@ -5,7 +5,10 @@ import { AuthResponse, UserObj } from '../types/api';
 import { forceNextLogin, signInWithYowyob, SsoOutcome, SsoRole } from './sso';
 import { tr } from '../i18n';
 
-export type AuthResult = { success: boolean; role?: string; message?: string; cancelled?: boolean };
+/** needsRole : compte Yowyob inconnu de Ride&Go, à envoyer sur l'écran du choix de profil. */
+export type AuthResult = { success: boolean; role?: string; message?: string; cancelled?: boolean; needsRole?: boolean };
+
+const PENDING_ROLE_KEY = 'pendingRoleRefreshToken';
 
 export const authService = {
   /**
@@ -17,6 +20,19 @@ export const authService = {
 
   /** Ouvre la session à partir d'un retour Yowyob déjà échangé (écran auth/callback). */
   openSession: (outcome: SsoOutcome): Promise<AuthResult> => openSession(outcome),
+
+  /** Profil choisi au premier passage : le serveur crée le compte Ride&Go avec ce rôle, puis la session s'ouvre. */
+  chooseRole: async (role: SsoRole): Promise<AuthResult> => {
+    const refreshToken = await SecureStore.getItemAsync(PENDING_ROLE_KEY);
+    if (!refreshToken) return { success: false, message: tr("Cette connexion a expiré. Recommencez.") };
+    try {
+      const { data } = await api.post<AuthResponse>('/api/v1/auth/role', { refreshToken, role });
+      await SecureStore.deleteItemAsync(PENDING_ROLE_KEY);
+      return await finalizeSession(data);
+    } catch (e: any) {
+      return { success: false, message: e?.response?.data?.detail || tr("La connexion Yowyob n'a pas abouti. Recommencez.") };
+    }
+  },
 
   /** Révoque la session Kernel (sans bloquer si le serveur est injoignable), puis vide la session locale. */
   logout: async () => {
@@ -52,8 +68,13 @@ const openSession = async (outcome: SsoOutcome): Promise<AuthResult> => {
   }
 };
 
-const finalizeSession = async (authData: AuthResponse): Promise<{ success: boolean; role: string }> => {
+const finalizeSession = async (authData: AuthResponse): Promise<AuthResult> => {
   if (!authData.accessToken) throw new Error(tr("Token manquant"));
+  // compte Yowyob encore inconnu de Ride&Go : aucun rôle tant que la personne n'a pas choisi son profil
+  if (!authData.roles?.length) {
+    await SecureStore.setItemAsync(PENDING_ROLE_KEY, authData.refreshToken, KEYCHAIN);
+    return { success: false, needsRole: true };
+  }
   await SecureStore.setItemAsync('accessToken', authData.accessToken, KEYCHAIN);
   if (authData.refreshToken) await SecureStore.setItemAsync('refreshToken', authData.refreshToken, KEYCHAIN);
 

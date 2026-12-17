@@ -112,10 +112,16 @@ public class KernelOrganizationAdapter implements KernelOrganizationPort {
                         org.governanceStatus()))
                 .onErrorResume(WebClientResponseException.class, e -> {
                     // 403 : le token n'a pas encore organizations:write (business actor validé après son émission)
+                    // 409 BUSINESS_ACTOR_NOT_APPROVED : business actor pas encore approuvé par la gouvernance
                     if (e.getStatusCode() == HttpStatus.FORBIDDEN || isNotApproved(e)) {
-                        return Mono.error(new KernelApprovalPendingException(
-                                "Votre profil business doit être validé par Yowyob avant la création de votre "
-                                        + "organisation freelance."));
+                        log.warn("⏳ Kernel — organisation freelance de {} refusée (business actor {}) : {} — {}",
+                                profile.userId(), businessActorId, e.getStatusCode(), e.getResponseBodyAsString());
+                        return Mono.error(new KernelApprovalPendingException(isNotApproved(e)
+                                ? "Votre profil business doit être approuvé par un administrateur Yowyob avant la "
+                                        + "création de votre organisation RidnGo."
+                                : "Votre compte Yowyob n'a pas encore le droit de créer une organisation "
+                                        + "(organizations:write) : reconnectez-vous une fois votre profil business "
+                                        + "approuvé."));
                     }
                     return Mono.error(translate(e, "création de votre organisation freelance"));
                 });

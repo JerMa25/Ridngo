@@ -54,7 +54,7 @@ public class PlatformR2dbcAdapter implements PlatformRepositoryPort {
 
     @Override
     public Mono<DriverSubscription> saveSubscription(DriverSubscription s) {
-        return db.sql("""
+        DatabaseClient.GenericExecuteSpec insert = db.sql("""
                 INSERT INTO driver_subscriptions (id, driver_id, plan, amount, starts_at, ends_at, payment_reference, created_at)
                 VALUES (:id, :driverId, :plan, :amount, :startsAt, :endsAt, :ref, NOW())
                 """)
@@ -62,9 +62,11 @@ public class PlatformR2dbcAdapter implements PlatformRepositoryPort {
                 .bind("driverId", s.driverId())
                 .bind("plan", s.plan())
                 .bind("amount", s.amount())
-                .bind("startsAt", s.startsAt())
-                .bind("endsAt", s.endsAt())
-                .bind("ref", s.paymentReference())
+                .bind("startsAt", s.startsAt());
+        // bind(null) est refusé par R2DBC : fin ou référence de paiement absentes → NULL explicite
+        insert = s.endsAt() == null ? insert.bindNull("endsAt", java.time.LocalDateTime.class) : insert.bind("endsAt", s.endsAt());
+        insert = s.paymentReference() == null ? insert.bindNull("ref", String.class) : insert.bind("ref", s.paymentReference());
+        return insert
                 .then()
                 .thenReturn(s);
     }

@@ -3,7 +3,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { getYowyobTileUrl, mapService } from '@/lib/mapService';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { getYowyobMapStyle, mapService, withUserToken } from '@/lib/mapService';
 import { tr } from '@/lib/i18n';
 
 interface MapProps {
@@ -11,6 +12,8 @@ interface MapProps {
   destination?: { lat: number | string; lon: number | string; name?: string };
   partnerPos?: { lat: number | string; lon: number | string };
   heatmapPoints?: any[];
+  /** Clic sur la carte (choix d'un lieu quand la recherche ne trouve rien). */
+  onMapClick?: (lat: number, lon: number) => void;
 }
 
 const createPinIcon = (color: string, label: string) =>
@@ -21,7 +24,7 @@ const createPinIcon = (color: string, label: string) =>
     iconAnchor: [14, 14],
   });
 
-export default function MapView({ pickup, destination, partnerPos, heatmapPoints }: MapProps) {
+export default function MapView({ pickup, destination, partnerPos, heatmapPoints, onMapClick }: MapProps) {
   const mapRef = useRef<L.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const layersRef = useRef<{
@@ -33,6 +36,8 @@ export default function MapView({ pickup, destination, partnerPos, heatmapPoints
   }>({});
   const [isMapReady, setIsMapReady] = useState(false);
   const [tilesUnavailable, setTilesUnavailable] = useState(false);
+  const onMapClickRef = useRef(onMapClick);
+  useEffect(() => { onMapClickRef.current = onMapClick; }, [onMapClick]);
 
   // 1. Initialisation de la carte avec les tuiles Yowyob Maps
   useEffect(() => {
@@ -45,13 +50,32 @@ export default function MapView({ pickup, destination, partnerPos, heatmapPoints
       attributionControl: true,
     });
 
-    // Tuiles Yowyob Maps par la passerelle du serveur RidnGo (les identifiants restent côté serveur)
-    let loadedTiles = 0;
-    L.tileLayer(getYowyobTileUrl('default'), { maxZoom: 19, attribution: 'Yowyob Maps' })
-      .on('tileload', () => { loadedTiles += 1; setTilesUnavailable(false); })
-      .on('tileerror', () => { if (loadedTiles === 0) setTilesUnavailable(true); })
-      .addTo(map);
+    // Fond Yowyob Maps : tuiles vectorielles « basemap » affichées par MapLibre sous les calques Leaflet,
+    // par la passerelle RidnGo (les identifiants de la plateforme restent côté serveur).
+    let disposed = false;
+    let baseLayer: L.Layer | null = null;
+    (async () => {
+      try {
+        await import('maplibre-gl');
+        await import('@maplibre/maplibre-gl-leaflet');
+        const style = await getYowyobMapStyle('LIGHT');
+        if (disposed) return;
+        let loadedTiles = 0;
+        baseLayer = (L as any).maplibreGL({
+          style,
+          transformRequest: (url: string) => withUserToken(url),
+          attributionControl: false,
+        }).addTo(map);
+        const gl = (baseLayer as any).getMaplibreMap?.();
+        gl?.on('data', (e: any) => { if (e.dataType === 'source' && e.tile) { loadedTiles += 1; setTilesUnavailable(false); } });
+        gl?.on('error', () => { if (loadedTiles === 0) setTilesUnavailable(true); });
+      } catch {
+        if (!disposed) setTilesUnavailable(true);
+      }
+    })();
     map.attributionControl.setPrefix(false);
+    map.attributionControl.addAttribution('Yowyob Maps');
+    map.on('click', (e: L.LeafletMouseEvent) => onMapClickRef.current?.(e.latlng.lat, e.latlng.lng));
 
     mapRef.current = map;
     const readyTimer = setTimeout(() => setIsMapReady(true), 0);
@@ -61,6 +85,8 @@ export default function MapView({ pickup, destination, partnerPos, heatmapPoints
     }, 300);
 
     return () => {
+      disposed = true;
+      if (baseLayer) map.removeLayer(baseLayer);
       clearTimeout(readyTimer);
       clearTimeout(timer);
       setIsMapReady(false);

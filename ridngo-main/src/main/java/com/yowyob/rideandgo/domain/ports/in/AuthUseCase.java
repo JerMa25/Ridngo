@@ -18,6 +18,12 @@ public interface AuthUseCase {
 
     Mono<AuthPort.AuthResponse> refreshToken(String refreshToken);
 
+    /**
+     * Premier passage d'un compte Yowyob sans rôle RidnGo (roles vide au retour de YowAuth) : crée le compte
+     * avec le rôle choisi (passager ou chauffeur) et rend la session complète.
+     */
+    Mono<AuthPort.AuthResponse> chooseRole(String refreshToken, RoleType role);
+
     /** Révoque la session Kernel et rend l'URL de déconnexion du portail YowAuth. */
     Mono<String> logout(String accessToken, String refreshToken, String returnTo);
 

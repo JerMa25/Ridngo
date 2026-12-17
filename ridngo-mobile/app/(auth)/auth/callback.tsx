@@ -23,6 +23,7 @@ export default function SsoCallbackScreen() {
     // l'écran de connexion termine le parcours : on lui rend la main (succès = la garde mène à l'accueil)
     if (isSsoInFlight()) { if (router.canGoBack()) router.back(); return; }
     completeFromUrl(url).then(openSession).then(result => {
+      if (result.needsRole) return; // l'écran du choix de profil a pris la main
       if (!result.success && !result.cancelled) {
         Alert.alert(tr("Connexion impossible"), result.message || tr("La connexion Yowyob n'a pas abouti. Recommencez."));
       }

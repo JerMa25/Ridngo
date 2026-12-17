@@ -158,8 +158,27 @@ public class AuthService implements AuthUseCase {
                     "RidnGo utilise votre espace personnel Yowyob : choisissez-le sur Yowyob One ID puis reconnectez-vous."));
         }
         return ensureLocalUser(session, requestedRole)
-                .then(prepareKernelSpace(session))
-                .flatMap(this::withLocalRoles);
+                .flatMap(hasAccount -> hasAccount
+                        ? prepareKernelSpace(session).flatMap(this::withLocalRoles)
+                        // compte Yowyob inconnu de RidnGo, sans rôle choisi : le front demande passager ou chauffeur
+                        : Mono.just(response(session, List.of())));
+    }
+
+    /**
+     * Rôle choisi par un compte Yowyob qui se connecte à RidnGo pour la première fois (roles vide au retour de
+     * YowAuth). Le refresh token prouve l'identité ; le compte est créé avec ce rôle, puis la session est rouverte
+     * comme à une connexion (espace Kernel, rôles RidnGo). Un compte existant garde ses rôles (le rôle chauffeur
+     * s'ajoute comme par « devenir chauffeur »).
+     */
+    @Override
+    public Mono<AuthResponse> chooseRole(String refreshToken, RoleType role) {
+        if (role != RoleType.RIDE_AND_GO_PASSENGER && role != RoleType.RIDE_AND_GO_DRIVER) {
+            return Mono.error(new IllegalArgumentException("Rôle à choisir : passager ou chauffeur."));
+        }
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return Mono.error(new AuthenticationFailedException("Session expirée. Veuillez vous reconnecter."));
+        }
+        return authPort.refreshToken(refreshToken).flatMap(session -> openSession(session, role));
     }
 
     /**
@@ -201,13 +220,38 @@ public class AuthService implements AuthUseCase {
      * passager par défaut. Un compte existant qui revient par « devenir chauffeur » reçoit le rôle chauffeur
      * (comme le bouton du profil) ; les autres rôles d'un compte existant ne changent jamais à la connexion.
      */
-    private Mono<Void> ensureLocalUser(KernelSession session, RoleType requestedRole) {
+    /** true si le compte RidnGo existe (ou vient d'être créé) ; false s'il attend le choix de son rôle. */
+    private Mono<Boolean> ensureLocalUser(KernelSession session, RoleType requestedRole) {
         return userRepositoryPort.findUserById(session.userId())
                 .flatMap(user -> requestedRole == RoleType.RIDE_AND_GO_DRIVER && !hasRole(user, requestedRole)
                         ? becomeDriver(user)
                         : Mono.just(user))
-                .switchIfEmpty(Mono.defer(() -> createLocalUser(session, requestedRole)))
-                .then();
+                .map(user -> true)
+                .switchIfEmpty(Mono.defer(() -> roleOfNewAccount(session, requestedRole)
+                        .flatMap(role -> createLocalUser(session, role).thenReturn(true))
+                        .defaultIfEmpty(false)));
+    }
+
+    /** Rôle choisi avant l'inscription ; sinon admin si l'email est dans ADMIN_EMAILS ; sinon à demander. */
+    private Mono<RoleType> roleOfNewAccount(KernelSession session, RoleType requestedRole) {
+        if (requestedRole != null) {
+            return Mono.just(requestedRole);
+        }
+        if (adminEmails.stream().noneMatch(e -> !e.isBlank())) {
+            return Mono.empty();
+        }
+        return sessionContext.runAs(session.userId(), session.accessToken(),
+                        externalUserPort.fetchMyProfile(session.userId()))
+                .onErrorResume(e -> Mono.empty())
+                .filter(profile -> isConfiguredAdmin(profile.email()))
+                .map(profile -> {
+                    log.info("👑 Premier passage de l'admin configuré {} : compte créé en admin", profile.email());
+                    return RoleType.RIDE_AND_GO_ADMIN;
+                });
+    }
+
+    private boolean isConfiguredAdmin(String email) {
+        return email != null && adminEmails.stream().anyMatch(e -> e.trim().equalsIgnoreCase(email.trim()));
     }
 
     private Mono<User> createLocalUser(KernelSession session, RoleType requestedRole) {
@@ -263,8 +307,7 @@ public class AuthService implements AuthUseCase {
     }
 
     private Mono<User> promoteConfiguredAdmin(User user) {
-        boolean listed = user.email() != null
-                && adminEmails.stream().anyMatch(e -> e.trim().equalsIgnoreCase(user.email()));
+        boolean listed = isConfiguredAdmin(user.email());
         if (!listed || hasRole(user, RoleType.RIDE_AND_GO_ADMIN)) {
             return Mono.just(user);
         }

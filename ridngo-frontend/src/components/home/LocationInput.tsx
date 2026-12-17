@@ -29,6 +29,7 @@ export const LocationInput = ({
   const [isLoading, setIsLoading] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [noResult, setNoResult] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -39,6 +40,7 @@ export const LocationInput = ({
   useEffect(() => {
     if (!query || query.length < 3 || isLocating) {
       setSuggestions([]);
+      setNoResult(false);
       return;
     }
 
@@ -49,6 +51,7 @@ export const LocationInput = ({
       try {
         const data = await mapService.autocompletePlaces(query);
         setSuggestions(data);
+        setNoResult(data.length === 0);
         if (onSuggestionsUpdate) onSuggestionsUpdate(data);
         setIsOpen(true);
       } catch (error) {
@@ -97,6 +100,7 @@ export const LocationInput = ({
     setQuery(name);
     onSelect({ name, lat: item.lat.toString(), lon: item.lon.toString() });
     setSuggestions([]);
+    setNoResult(false);
     setIsOpen(false);
   };
 
@@ -128,6 +132,12 @@ export const LocationInput = ({
         >
           <Navigation size={18} className={isLocating ? 'fill-orange-btn' : ''} />
         </button>
+      )}
+
+      {!disableDropdown && isOpen && noResult && !isLoading && suggestions.length === 0 && (
+        <p role="status" className="mt-2 px-2 text-[11px] font-bold text-foreground/50">
+          {tr("Aucun lieu trouvé : touchez la carte pour placer ce point, ou utilisez votre position.")}
+        </p>
       )}
 
       {!disableDropdown && (

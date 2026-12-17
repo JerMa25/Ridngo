@@ -32,10 +32,56 @@ export interface ComputedRoute {
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
 
 /**
- * URL des tuiles cartographiques Yowyob Maps (passerelle backend authentifiée).
+ * URL des tuiles cartographiques Yowyob Maps (passerelle backend). Le fond de carte Yowyob est le jeu
+ * vectoriel « basemap » (zoom 0 à 14), affiché par MapLibre avec le style publié par la plateforme.
  */
-export function getYowyobTileUrl(tileSetId = 'default'): string {
+export function getYowyobTileUrl(tileSetId = 'basemap'): string {
   return `${API_BASE}/api/v1/maps/tiles/tilesets/${encodeURIComponent(tileSetId)}/{z}/{x}/{y}`;
+}
+
+/** Polices des libellés : le style Yowyob n'en déclare pas (MapLibre en exige pour les couches de texte). */
+const GLYPHS_URL = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
+const LABEL_FONT = ['Open Sans Semibold'];
+
+/**
+ * Style MapLibre prêt à l'emploi à partir du style publié par Yowyob Maps : les adresses relatives des tuiles
+ * (/maas-api/v1/tiles/tilesets/...) passent par la passerelle RidnGo, qui ajoute les identifiants.
+ * Rejette si la plateforme ne répond pas (la carte affiche alors « carte indisponible »).
+ */
+export async function getYowyobMapStyle(theme: 'LIGHT' | 'DARK' = 'LIGHT'): Promise<any> {
+  const { data } = await api.get(`/api/v1/maps/tiles/styles/${theme}`);
+  const raw = data?.styleJson ?? data?.data?.styleJson;
+  const style = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!style || !Array.isArray(style.layers)) throw new Error('Style Yowyob invalide');
+  return toProxiedStyle(style);
+}
+
+export function toProxiedStyle(style: any): any {
+  const proxied = { version: 8, ...style, sources: { ...(style.sources || {}) } };
+  Object.entries(proxied.sources).forEach(([id, source]: [string, any]) => {
+    if (!source || !Array.isArray(source.tiles)) return;
+    proxied.sources[id] = {
+      ...source,
+      tiles: source.tiles.map((url: string) => {
+        const match = url.match(/\/tiles\/tilesets\/([^/]+)\/\{z\}\/\{x\}\/\{y\}/);
+        return match ? getYowyobTileUrl(decodeURIComponent(match[1])) : url;
+      }),
+    };
+  });
+  if (!proxied.glyphs) proxied.glyphs = GLYPHS_URL;
+  proxied.layers = style.layers.map((layer: any) =>
+    layer.type === 'symbol' && layer.layout?.['text-field'] && !layer.layout?.['text-font']
+      ? { ...layer, layout: { ...layer.layout, 'text-font': LABEL_FONT } }
+      : layer
+  );
+  return proxied;
+}
+
+/** Jeton de l'utilisateur sur les tuiles : la passerelle transmet alors son organisation à Yowyob Maps. */
+export function withUserToken(url: string): { url: string; headers?: Record<string, string> } {
+  if (typeof window === 'undefined' || !url.startsWith(API_BASE)) return { url };
+  const token = localStorage.getItem('accessToken');
+  return token ? { url, headers: { Authorization: `Bearer ${token}` } } : { url };
 }
 
 /**

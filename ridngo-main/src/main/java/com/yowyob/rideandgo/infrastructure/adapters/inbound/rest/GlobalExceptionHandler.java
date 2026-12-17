@@ -67,6 +67,11 @@ public class GlobalExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
     }
 
+    @ExceptionHandler(com.yowyob.rideandgo.domain.exception.FareUnavailableException.class)
+    public ProblemDetail handleFareUnavailable(com.yowyob.rideandgo.domain.exception.FareUnavailableException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
+    }
+
     @ExceptionHandler(com.yowyob.rideandgo.domain.exception.KernelClientRejectedException.class)
     public ProblemDetail handleKernelClientRejected(
             com.yowyob.rideandgo.domain.exception.KernelClientRejectedException e) {

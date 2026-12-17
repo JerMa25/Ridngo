@@ -40,8 +40,30 @@ export const logout = async (): Promise<void> => {
   window.location.href = target;
 };
 
+/** Compte Yowyob venu pour la première fois sans avoir choisi de profil : attend son choix sur /auth/role. */
+export const PENDING_ROLE_KEY = 'pendingRoleRefreshToken';
+
+/** Profil choisi au premier passage : le serveur crée le compte Ride&Go avec ce rôle, puis la session s'ouvre. */
+export const chooseRole = async (role: 'RIDE_AND_GO_PASSENGER' | 'RIDE_AND_GO_DRIVER'): Promise<AuthResult> => {
+  const refreshToken = localStorage.getItem(PENDING_ROLE_KEY);
+  if (!refreshToken) return { success: false, message: tr("Cette connexion a expiré. Recommencez.") };
+  try {
+    const res = await api.post<AuthResponse>('/api/v1/auth/role', { refreshToken, role });
+    localStorage.removeItem(PENDING_ROLE_KEY);
+    return await finalizeSession(res.data);
+  } catch (error: any) {
+    return { success: false, message: handleApiError(error, 'auth') };
+  }
+};
+
 const finalizeSession = async (authData: AuthResponse): Promise<AuthResult> => {
   if (!authData?.accessToken) throw new Error(tr("Token manquant"));
+
+  // compte Yowyob encore inconnu de Ride&Go : aucun rôle tant que la personne n'a pas choisi son profil
+  if (!authData.roles?.length) {
+    localStorage.setItem(PENDING_ROLE_KEY, authData.refreshToken);
+    return { success: true, redirectUrl: '/auth/role' };
+  }
 
   localStorage.setItem('accessToken', authData.accessToken);
   if (authData.refreshToken) localStorage.setItem('refreshToken', authData.refreshToken);

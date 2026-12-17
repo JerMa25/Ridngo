@@ -1,5 +1,5 @@
 import { BASE_URL } from './api';
-import { getYowyobTileUrl } from './mapService';
+import { getYowyobStyleUrl, getYowyobTileUrl } from './mapService';
 import { tr } from '../i18n';
 
 /**
@@ -15,22 +15,62 @@ export const MAP_WEBVIEW_BASE_URL = process.env.EXPO_PUBLIC_MAP_ORIGIN || `${BAS
 export const mapSource = (html: string) => ({ html, baseUrl: MAP_WEBVIEW_BASE_URL });
 
 /**
- * Fond de carte Yowyob (à insérer après la création de `map`). Si aucune tuile ne se charge (carte Yowyob
- * indisponible), un bandeau le dit au lieu d'une carte grise muette.
+ * Fond de carte Yowyob (à insérer après la création de `map`) : tuiles vectorielles « basemap » affichées par
+ * MapLibre sous les calques Leaflet (marqueurs, tracés), avec le style publié par Yowyob Maps dont les tuiles
+ * passent par le serveur RidnGo. Si la carte ne se charge pas, un bandeau le dit au lieu d'une carte grise muette.
  */
 export const mapTileLayer = () => `(function(){
-  var loaded = 0, banner = null;
-  L.tileLayer('${getYowyobTileUrl()}', { maxZoom: 19 })
-    .on('tileload', function () { loaded++; if (banner) { banner.remove(); banner = null; } })
-    .on('tileerror', function () {
-      if (loaded || banner) return;
-      banner = document.createElement('div');
-      banner.className = 'map-unavailable';
-      banner.textContent = ${JSON.stringify(tr("Carte Yowyob indisponible pour le moment."))};
-      document.body.appendChild(banner);
-    })
-    .addTo(map);
+  var banner = null, loaded = 0;
+  var tileBase = ${JSON.stringify(getYowyobTileUrl('__SET__'))};
+  function unavailable() {
+    if (loaded || banner) return;
+    banner = document.createElement('div');
+    banner.className = 'map-unavailable';
+    banner.textContent = ${JSON.stringify(tr("Carte Yowyob indisponible pour le moment."))};
+    document.body.appendChild(banner);
+  }
+  function load(src, css) {
+    return new Promise(function (resolve, reject) {
+      var el = document.createElement(css ? 'link' : 'script');
+      if (css) { el.rel = 'stylesheet'; el.href = src; } else { el.src = src; }
+      el.onload = resolve; el.onerror = reject;
+      document.head.appendChild(el);
+    });
+  }
+  function proxied(style) {
+    var out = Object.assign({ version: 8 }, style, { sources: {} });
+    Object.keys(style.sources || {}).forEach(function (id) {
+      var src = Object.assign({}, style.sources[id]);
+      if (Array.isArray(src.tiles)) src.tiles = src.tiles.map(function (url) {
+        var marker = '/tiles/tilesets/', at = url.indexOf(marker);
+        if (at < 0) return url;
+        var set = url.slice(at + marker.length).split('/')[0];
+        return tileBase.replace('__SET__', set);
+      });
+      out.sources[id] = src;
+    });
+    if (!out.glyphs) out.glyphs = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
+    out.layers = (style.layers || []).map(function (l) {
+      if (l.type !== 'symbol' || !l.layout || !l.layout['text-field'] || l.layout['text-font']) return l;
+      return Object.assign({}, l, { layout: Object.assign({}, l.layout, { 'text-font': ['Open Sans Semibold'] }) });
+    });
+    return out;
+  }
   L.control.attribution({ prefix: false, position: 'bottomleft' }).addAttribution('Yowyob Maps').addTo(map);
+  load('https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css', true)
+    .then(function () { return load('https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js'); })
+    .then(function () { return load('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js'); })
+    .then(function () { return fetch(${JSON.stringify(getYowyobStyleUrl('LIGHT'))}); })
+    .then(function (r) { if (!r.ok) throw new Error('style ' + r.status); return r.json(); })
+    .then(function (data) {
+      var raw = (data && (data.styleJson || (data.data && data.data.styleJson)));
+      var style = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      var layer = L.maplibreGL({ style: proxied(style), attributionControl: false }).addTo(map);
+      var gl = layer.getMaplibreMap();
+      gl.on('data', function (e) { if (e.dataType === 'source' && e.tile) { loaded++; if (banner) { banner.remove(); banner = null; } } });
+      gl.on('error', unavailable);
+    })
+    .catch(unavailable);
 })();`;
 
 /** Attribution discrète et bandeau « carte indisponible ». */

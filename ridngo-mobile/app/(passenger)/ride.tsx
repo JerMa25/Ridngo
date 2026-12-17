@@ -385,7 +385,17 @@ export default function RideScreen() {
 
       setStep('price');
     } catch (e: any) {
+      if (e?.response?.status === 503) {
+        // calculateur de prix indisponible : le passager propose son prix lui-même (comme sur le web)
+        setFareEstimate(null);
+        setPriceNum(p => p || 1000);
+        Alert.alert(tr("Estimation indisponible"), tr("Estimation indisponible : proposez votre prix."));
+        fetchRoute(pickup, dest).catch(console.warn);
+        setStep('price');
+        return;
+      }
       const msg =
+        e?.response?.data?.detail ||
         e?.response?.data?.message ||
         e?.response?.data?.error  ||
         e?.message                ||

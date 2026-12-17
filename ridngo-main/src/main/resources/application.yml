@@ -164,7 +164,7 @@ application:
     url: ${MAP_API_URL:https://map.yowyob.com}
 
   admin:
-    emails: ${ADMIN_EMAILS:} # emails promus admin à la connexion, séparés par des virgules
+    emails: ${ADMIN_EMAILS:} # admins RidnGo (virgules) : promus au démarrage, ou créés en admin à leur 1re connexion Yowyob
 
   payment:
     url: ${KERNEL_API_URL:https://kernel-core.yowyob.com/kernel-api}

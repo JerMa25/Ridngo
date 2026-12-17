@@ -110,11 +110,13 @@ public class UserR2dbcAdapter implements UserRepositoryPort {
                                 "INSERT INTO %s.drivers (id, status, license_number) VALUES (:id, 'AVAILABLE', 'UNKNOWN') ON CONFLICT DO NOTHING",
                                 SCHEMA);
 
-                        return databaseClient.sql(sqlBA)
-                                .bind("id", savedEntity.getId())
-                                .bind("name", savedEntity.getName())
-                                .bind("email", savedEntity.getEmail())
-                                .bind("phone", savedEntity.getTelephone())
+                        // nom, email et téléphone peuvent manquer au profil Yowyob : bind(null) est refusé par R2DBC
+                        DatabaseClient.GenericExecuteSpec insertBA = databaseClient.sql(sqlBA)
+                                .bind("id", savedEntity.getId());
+                        insertBA = bindNullable(insertBA, "name", savedEntity.getName());
+                        insertBA = bindNullable(insertBA, "email", savedEntity.getEmail());
+                        insertBA = bindNullable(insertBA, "phone", savedEntity.getTelephone());
+                        return insertBA
                                 .then()
                                 .then(databaseClient.sql(sqlDriver)
                                         .bind("id", savedEntity.getId())
@@ -123,6 +125,11 @@ public class UserR2dbcAdapter implements UserRepositoryPort {
                     return Mono.empty();
                 })
                 .then(Mono.just(savedEntity));
+    }
+
+    private static DatabaseClient.GenericExecuteSpec bindNullable(DatabaseClient.GenericExecuteSpec spec,
+            String name, String value) {
+        return value == null ? spec.bindNull(name, String.class) : spec.bind(name, value);
     }
 
     @Override
