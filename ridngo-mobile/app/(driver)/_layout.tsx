@@ -22,7 +22,8 @@ export default function DriverLayout() {
       <Tabs.Screen name="history" options={HIDDEN} />
       <Tabs.Screen name="performance" options={HIDDEN} />
       <Tabs.Screen name="vehicle" options={HIDDEN} />
-      <Tabs.Screen name="onboarding" options={HIDDEN} />
+      {/* inscription chauffeur, ouverte aussi aux passagers : sans barre d'onglets chauffeur */}
+      <Tabs.Screen name="onboarding" options={{ ...HIDDEN, tabBarStyle: { display: 'none' } }} />
       <Tabs.Screen name="offers/[id]" options={HIDDEN} />
       <Tabs.Screen name="ride/[id]" options={HIDDEN} />
     </Tabs>

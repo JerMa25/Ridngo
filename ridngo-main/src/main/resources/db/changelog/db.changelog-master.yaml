@@ -67,3 +67,6 @@ databaseChangeLog:
 
   - include:
       file: db/changelog/changes/021-create-kernel-spaces.sql
+
+  - include:
+      file: db/changelog/changes/022-kernel-space-organization-request.sql

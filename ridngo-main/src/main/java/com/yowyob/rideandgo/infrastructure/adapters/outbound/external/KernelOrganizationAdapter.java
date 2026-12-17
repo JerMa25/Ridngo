@@ -2,12 +2,14 @@ package com.yowyob.rideandgo.infrastructure.adapters.outbound.external;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yowyob.rideandgo.domain.model.KernelOrganizationRequest;
 import com.yowyob.rideandgo.domain.model.KernelSpaceCodes;
 import com.yowyob.rideandgo.domain.exception.KernelApprovalPendingException;
 import com.yowyob.rideandgo.domain.ports.out.KernelOrganizationPort;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.KernelOrganizationApiClient;
 import com.yowyob.rideandgo.infrastructure.adapters.outbound.external.client.KernelOrganizationApiClient.Envelope;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
@@ -20,8 +22,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Crée l'espace Kernel d'un utilisateur avec son propre token : business actor individuel, organisation
- * freelance (isIndividualBusiness) et agence principale. Les réponses Kernel sont traduites en refs du domaine ;
+ * Espace Kernel d'un chauffeur, avec son propre token : business actor, organisation demandée depuis RidnGo
+ * (et ses pièces) et agence principale. Les réponses Kernel sont traduites en refs du domaine ;
  * un refus lié à la gouvernance (business actor ou organisation non validés) devient
  * KernelApprovalPendingException, les autres refus une IllegalStateException portant le message du Kernel.
  */
@@ -91,19 +93,24 @@ public class KernelOrganizationAdapter implements KernelOrganizationPort {
     }
 
     @Override
-    public Mono<OrganizationRef> createOrganization(UUID businessActorId, Profile profile) {
-        String name = profile.displayName();
+    public Mono<OrganizationRef> createOrganization(UUID businessActorId, UUID userId,
+            KernelOrganizationRequest form) {
         var request = new KernelOrganizationApiClient.OrganizationRequest(
                 businessActorId.toString(),
-                KernelSpaceCodes.organizationCode(profile.userId()),
+                KernelSpaceCodes.organizationCode(userId),
                 organizationService,
-                true, // organisation freelance (entreprise individuelle)
-                profile.email(),
-                truncate(name, 60),
-                truncate(name + " — Ride&Go", 150),
-                "Organisation freelance Ride&Go de " + name,
-                legalForm,
-                true);
+                form.individualBusiness(),
+                blankToNull(form.email()),
+                truncate(form.shortName().trim(), 60),
+                truncate(form.longName().trim(), 150),
+                blankToNull(form.description()),
+                form.legalForm() == null || form.legalForm().isBlank() ? legalForm : form.legalForm().trim(),
+                true,
+                blankToNull(form.businessRegistrationNumber()),
+                blankToNull(form.taxNumber()),
+                blankToNull(form.ceoName()),
+                form.yearFounded(),
+                blankToNull(form.websiteUrl()));
         return client.createOrganization(request)
                 .mapNotNull(Envelope::data)
                 .filter(org -> org.id() != null)
@@ -114,17 +121,42 @@ public class KernelOrganizationAdapter implements KernelOrganizationPort {
                     // 403 : le token n'a pas encore organizations:write (business actor validé après son émission)
                     // 409 BUSINESS_ACTOR_NOT_APPROVED : business actor pas encore approuvé par la gouvernance
                     if (e.getStatusCode() == HttpStatus.FORBIDDEN || isNotApproved(e)) {
-                        log.warn("⏳ Kernel — organisation freelance de {} refusée (business actor {}) : {} — {}",
-                                profile.userId(), businessActorId, e.getStatusCode(), e.getResponseBodyAsString());
+                        log.warn("⏳ Kernel — organisation de {} refusée (business actor {}) : {} — {}",
+                                userId, businessActorId, e.getStatusCode(), e.getResponseBodyAsString());
                         return Mono.error(new KernelApprovalPendingException(isNotApproved(e)
-                                ? "Votre profil business doit être approuvé par un administrateur Yowyob avant la "
-                                        + "création de votre organisation RidnGo."
-                                : "Votre compte Yowyob n'a pas encore le droit de créer une organisation "
-                                        + "(organizations:write) : reconnectez-vous une fois votre profil business "
-                                        + "approuvé."));
+                                ? "Votre profil business doit être approuvé par Yowyob : votre organisation sera "
+                                        + "envoyée dès sa validation."
+                                : "Votre compte Yowyob n'a pas encore le droit de créer une organisation : "
+                                        + "reconnectez-vous une fois votre profil business approuvé."));
                     }
-                    return Mono.error(translate(e, "création de votre organisation freelance"));
+                    return Mono.error(translate(e, "création de votre organisation"));
                 });
+    }
+
+    // ─── Pièces ───────────────────────────────────────────────────────────────
+
+    @Override
+    public Mono<String> uploadDocument(byte[] content, String filename, String category) {
+        var resource = new ByteArrayResource(content) {
+            @Override
+            public String getFilename() {
+                return filename == null || filename.isBlank() ? category.toLowerCase(Locale.ROOT) : filename;
+            }
+        };
+        return client.uploadFile(resource, category, false)
+                .mapNotNull(env -> env == null || env.data() == null ? null : env.data().id())
+                .switchIfEmpty(Mono.error(new IllegalStateException("Réponse Kernel invalide (dépôt de pièce).")))
+                .onErrorResume(WebClientResponseException.class,
+                        e -> Mono.error(translate(e, "dépôt de la pièce " + category)));
+    }
+
+    @Override
+    public Mono<Void> attachDocument(String targetType, UUID targetId, KernelOrganizationRequest.Document document) {
+        return client.attachDocument(new KernelOrganizationApiClient.AttachDocumentRequest(targetType,
+                        targetId.toString(), document.fileId(), document.category(), document.label()))
+                .onErrorResume(WebClientResponseException.class,
+                        e -> Mono.error(translate(e, "rattachement de la pièce " + document.category())))
+                .then();
     }
 
     // ─── Agence ───────────────────────────────────────────────────────────────
@@ -257,6 +289,10 @@ public class KernelOrganizationAdapter implements KernelOrganizationPort {
 
     private static List<String> upper(List<String> values) {
         return values.stream().filter(v -> v != null).map(v -> v.toUpperCase(Locale.ROOT)).toList();
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private static String truncate(String value, int max) {

@@ -173,6 +173,12 @@ export default function VehicleStep({ onComplete }: { onComplete: () => void }) 
 
       const vehicleId = res.data.vehicle?.id;
 
+      // Un passager devient chauffeur : son rôle local suit (sinon la garde le renverrait vers l'espace passager)
+      try {
+        const stored = JSON.parse(localStorage.getItem('user') || 'null');
+        if (stored && stored.role !== 'DRIVER') localStorage.setItem('user', JSON.stringify({ ...stored, role: 'DRIVER' }));
+      } catch { /* session illisible : la prochaine connexion remettra le bon rôle */ }
+
       // 2. Upload de la galerie photos
       if (galleryFiles.length > 0 && vehicleId) {
         for (const file of galleryFiles) {
@@ -187,11 +193,6 @@ export default function VehicleStep({ onComplete }: { onComplete: () => void }) 
       onComplete();
     } catch (err: any) {
     
-      console.error("ERREUR COMPLÈTE :", err);
-
-      console.log("status :", err.response?.status);
-      console.log("data :", err.response?.data);
-
       toast.error(err.response?.data?.detail || err.response?.data?.message || tr("Inscription du véhicule impossible."));
 
       setErrorStatus(err.response?.status || 500);

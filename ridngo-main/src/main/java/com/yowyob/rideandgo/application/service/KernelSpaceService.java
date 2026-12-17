@@ -2,6 +2,7 @@ package com.yowyob.rideandgo.application.service;
 
 import com.yowyob.rideandgo.domain.exception.KernelApprovalPendingException;
 import com.yowyob.rideandgo.domain.exception.KernelSpaceNotReadyException;
+import com.yowyob.rideandgo.domain.model.KernelOrganizationRequest;
 import com.yowyob.rideandgo.domain.model.KernelSpace;
 import com.yowyob.rideandgo.domain.model.KernelSpaceCodes;
 import com.yowyob.rideandgo.domain.model.User;
@@ -14,6 +15,7 @@ import com.yowyob.rideandgo.domain.ports.out.UserRepositoryPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.Comparator;
@@ -25,18 +27,18 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Espace Kernel de chaque utilisateur RidnGo (passager comme chauffeur) : une organisation et son agence dans
- * le tenant par défaut du Kernel, gardées en base pour que chaque appel Kernel fait pour lui porte son
- * organisation (ressources, véhicules, notifications). Tout se fait avec le token de l'utilisateur lui-même —
- * plus aucun compte de service.
+ * Espace Kernel des chauffeurs RidnGo. Un passager reste un simple utilisateur Yowyob : ni business actor, ni
+ * organisation. Un chauffeur, lui, est un business actor propriétaire d'une organisation (ses véhicules y sont
+ * rangés), dans le tenant par défaut du Kernel, avec son propre token — plus aucun compte de service.
  *
- * À la première connexion YowAuth :
  * <ul>
- * <li>si le Kernel a donné une organisation par défaut au compte (portée par le jeton), elle est reprise, avec
- * son agence (celle du jeton, sinon l'agence principale de l'organisation, créée si elle n'existe pas) ;</li>
- * <li>sinon RidnGo crée pour lui un business actor individuel, une organisation freelance et son agence.</li>
+ * <li>si le Kernel a donné une organisation par défaut au compte (portée par le jeton), elle est reprise ;</li>
+ * <li>sinon RidnGo crée son business actor (POST /api/actors/onboarding, validé par la gouvernance Yowyob) et
+ * lui demande de créer son organisation (NEEDS_ORGANIZATION) : le chauffeur remplit le formulaire et dépose ses
+ * pièces dans RidnGo ({@link #submitOrganization}) ; la demande part au Kernel dès que son business actor est
+ * approuvé, puis Yowyob valide l'organisation ;</li>
+ * <li>une fois l'organisation validée : rôle de propriétaire, agence principale, services Kernel.</li>
  * </ul>
- * L'organisation retenue reste ensuite celle de l'utilisateur dans RidnGo (ses véhicules y sont rangés).
  * Si la gouvernance Kernel retient une étape, l'état est gardé (PENDING_APPROVAL) et repris à la connexion
  * suivante. Chaque étape retrouve d'abord ce qui existe déjà : relancer ne crée pas de doublon.
  *
@@ -114,12 +116,13 @@ public class KernelSpaceService {
         log.info("🏗️ Espace Kernel de {} : reprise à partir de {}", profile.userId(), current.status());
         Mono<KernelSpace> organization;
         if (start.organizationId() != null) {
-            organization = Mono.just(start); // organisation déjà retenue : c'est là que sont ses véhicules
+            organization = checkOrganization(start); // déjà retenue : c'est là que sont ses véhicules
         } else if (kernelOrganizationId != null) {
             log.info("🏢 Organisation par défaut du compte {} reprise : {}", profile.userId(), kernelOrganizationId);
             organization = repository.save(start.toBuilder().organizationId(kernelOrganizationId).build());
         } else {
-            organization = ensureBusinessActor(start, profile).flatMap(space -> ensureOrganization(space, profile));
+            organization = ensureBusinessActor(start, profile)
+                    .flatMap(actor -> sendRequestedOrganization(actor.space(), actor.governanceStatus()));
         }
         return organization
                 .flatMap(this::ensureOwnerRole)
@@ -139,31 +142,140 @@ public class KernelSpaceService {
                 });
     }
 
-    private Mono<KernelSpace> ensureBusinessActor(KernelSpace space, Profile profile) {
+    /** Business actor du chauffeur (créé s'il n'existe pas), enregistré avec l'espace ; sans attendre sa validation. */
+    private Mono<ActorStep> ensureBusinessActor(KernelSpace space, Profile profile) {
         return kernel.findMyBusinessActor()
                 .switchIfEmpty(Mono.defer(() -> {
-                    log.info("🧑‍💼 Création du business actor individuel de {}", profile.userId());
+                    log.info("🧑‍💼 Création du business actor de {}", profile.userId());
                     return kernel.createBusinessActor(profile);
                 }))
                 .doOnNext(actor -> log.info("🧑‍💼 Business actor {} de {} : statut de gouvernance {}", actor.id(),
                         profile.userId(), actor.governanceStatus()))
-                .flatMap(actor -> repository.save(space.toBuilder().businessActorId(actor.id()).build())
-                        .flatMap(saved -> gate(saved, actor.governanceStatus(), "Votre profil business Yowyob")));
+                .flatMap(actor -> (actor.id().equals(space.businessActorId()) ? Mono.just(space)
+                        : repository.save(space.toBuilder().businessActorId(actor.id()).build()))
+                        .map(saved -> new ActorStep(saved, actor.governanceStatus())));
     }
 
-    private Mono<KernelSpace> ensureOrganization(KernelSpace space, Profile profile) {
-        String code = KernelSpaceCodes.organizationCode(profile.userId());
-        return kernel.findMyOrganizations()
-                // on ne reprend que l'organisation freelance RidnGo de l'utilisateur, pas ses autres organisations
-                .filter(org -> space.organizationId() != null ? space.organizationId().equals(org.id())
-                        : code.equalsIgnoreCase(org.code()))
-                .next()
-                .switchIfEmpty(Mono.defer(() -> {
-                    log.info("🏢 Création de l'organisation freelance de {}", profile.userId());
-                    return kernel.createOrganization(space.businessActorId(), profile);
-                }))
+    /**
+     * Organisation demandée par le chauffeur : à remplir dans RidnGo s'il ne l'a pas encore fait, envoyée au
+     * Kernel (avec ses pièces) dès que son business actor est approuvé.
+     */
+    private Mono<KernelSpace> sendRequestedOrganization(KernelSpace space, String actorStatus) {
+        KernelOrganizationRequest request = space.organizationRequest();
+        String status = normalized(actorStatus);
+        if (request == null) {
+            String note = PENDING_STATUSES.contains(status)
+                    ? "Votre profil business attend aussi la validation de Yowyob."
+                    : null;
+            return Mono.error(new Halt(space.toBuilder().status(KernelSpaceStatus.NEEDS_ORGANIZATION)
+                    .statusMessage(note).build()));
+        }
+        if (PENDING_STATUSES.contains(status)) {
+            return Mono.error(new Halt(space.toBuilder().status(KernelSpaceStatus.PENDING_APPROVAL)
+                    .statusMessage("Votre profil business attend la validation de Yowyob : votre organisation « "
+                            + request.shortName() + " » lui sera envoyée dès sa validation.").build()));
+        }
+        String code = KernelSpaceCodes.organizationCode(space.userId());
+        return gate(space, actorStatus, "Votre profil business Yowyob")
+                .flatMap(ok -> kernel.findMyOrganizations()
+                        .filter(org -> code.equalsIgnoreCase(org.code())) // déjà envoyée (relance) : pas de doublon
+                        .next()
+                        .switchIfEmpty(Mono.defer(() -> {
+                            log.info("🏢 Envoi au Kernel de l'organisation « {} » de {}", request.shortName(),
+                                    space.userId());
+                            return kernel.createOrganization(space.businessActorId(), space.userId(), request)
+                                    .flatMap(org -> attachDocuments("ORGANIZATION", org.id(), request.documents())
+                                            .thenReturn(org));
+                        })))
                 .flatMap(org -> repository.save(space.toBuilder().organizationId(org.id()).build())
-                        .flatMap(saved -> gate(saved, org.governanceStatus(), "Votre organisation freelance")));
+                        .flatMap(saved -> gate(saved, org.governanceStatus(), "Votre organisation")));
+    }
+
+    /** Organisation déjà retenue : on relit sa validation (tant qu'elle attend, rien d'autre ne se fait). */
+    private Mono<KernelSpace> checkOrganization(KernelSpace space) {
+        return kernel.findMyOrganizations()
+                .filter(org -> space.organizationId().equals(org.id()))
+                .next()
+                // organisation par défaut d'un autre propriétaire : la suite dira si elle est utilisable
+                .flatMap(org -> gate(space, org.governanceStatus(), "Votre organisation"))
+                .defaultIfEmpty(space);
+    }
+
+    /** Une pièce non rattachée reste au Kernel (déposée) : elle n'empêche pas la suite. */
+    private Mono<Void> attachDocuments(String targetType, UUID targetId,
+            List<KernelOrganizationRequest.Document> documents) {
+        return Flux.fromIterable(documents)
+                .concatMap(document -> kernel.attachDocument(targetType, targetId, document)
+                        .onErrorResume(e -> {
+                            log.warn("⚠️ Pièce {} non rattachée à {} {} : {}", document.category(), targetType,
+                                    targetId, e.getMessage());
+                            return Mono.empty();
+                        }))
+                .then();
+    }
+
+    // ─── Formulaire d'organisation du chauffeur ────────────────────────────────
+
+    /** Pièce envoyée par le formulaire, avant son dépôt au Kernel. */
+    public record DocumentUpload(String category, String label, String filename, byte[] content) {
+    }
+
+    /**
+     * Le chauffeur crée son organisation depuis RidnGo : son business actor est créé s'il n'existe pas, ses pièces
+     * sont déposées au Kernel (et rattachées à son business actor), puis la demande est gardée et envoyée au
+     * Kernel dès que possible (tout de suite si son business actor est déjà approuvé).
+     */
+    public Mono<KernelSpace> submitOrganization(UUID userId, KernelOrganizationRequest form,
+            List<DocumentUpload> uploads) {
+        return validate(form, uploads)
+                .then(getSpace(userId))
+                .flatMap(space -> {
+                    if (space.organizationId() != null) {
+                        return Mono.error(new IllegalStateException("Votre organisation Yowyob existe déjà."));
+                    }
+                    return profileOf(userId).flatMap(profile -> ensureBusinessActor(space, profile));
+                })
+                .flatMap(actor -> Flux.fromIterable(uploads)
+                        .concatMap(upload -> kernel.uploadDocument(upload.content(), upload.filename(),
+                                        upload.category())
+                                .map(fileId -> new KernelOrganizationRequest.Document(fileId, upload.category(),
+                                        upload.label())))
+                        .collectList()
+                        .flatMap(documents -> attachDocuments("BUSINESS_ACTOR", actor.space().businessActorId(),
+                                documents).thenReturn(documents))
+                        .flatMap(documents -> repository.save(actor.space().toBuilder()
+                                .organizationRequest(form.withDocuments(documents))
+                                .status(KernelSpaceStatus.PENDING_APPROVAL)
+                                .statusMessage(null)
+                                .build())))
+                .doOnSuccess(space -> log.info("📝 Organisation « {} » demandée par {} ({} pièce(s))",
+                        form.shortName(), userId, uploads.size()))
+                .then(Mono.defer(() -> ensureSpace(userId)));
+    }
+
+    private static Mono<Void> validate(KernelOrganizationRequest form, List<DocumentUpload> uploads) {
+        if (form == null || isBlank(form.shortName()) || isBlank(form.longName())) {
+            return Mono.error(new IllegalArgumentException("Nom court et nom complet de l'organisation obligatoires."));
+        }
+        if (uploads.stream().noneMatch(u -> "IDENTIFICATION".equals(u.category()))) {
+            return Mono.error(new IllegalArgumentException(
+                    "Pièce d'identité du responsable obligatoire (CNI ou passeport)."));
+        }
+        if (uploads.stream().anyMatch(u -> !KernelOrganizationRequest.CATEGORIES.contains(u.category()))) {
+            return Mono.error(new IllegalArgumentException("Catégorie de pièce inconnue."));
+        }
+        return Mono.empty();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static String normalized(String status) {
+        return status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private record ActorStep(KernelSpace space, String governanceStatus) {
     }
 
     /** Sans ce rôle, le propriétaire n'a pas les droits d'organisation (ressources...) : non bloquant. */
@@ -215,7 +327,7 @@ public class KernelSpaceService {
 
     /** Arrête la création si la gouvernance Kernel n'a pas (encore) validé l'élément. */
     private Mono<KernelSpace> gate(KernelSpace space, String governanceStatus, String label) {
-        String status = governanceStatus == null ? "" : governanceStatus.trim().toUpperCase(Locale.ROOT);
+        String status = normalized(governanceStatus);
         if (REFUSED_STATUSES.contains(status)) {
             return Mono.error(new Halt(space.toBuilder().status(KernelSpaceStatus.ERROR)
                     .statusMessage(label + " a été refusé(e) par Yowyob (" + status + ").").build()));

@@ -7,9 +7,9 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * Espace Kernel propre à un utilisateur RidnGo : son business actor, son organisation freelance et son
- * agence, créés avec son propre token dans le tenant par défaut du Kernel. Les identifiants sont gardés
- * en base pour accompagner chaque appel Kernel fait pour cet utilisateur (X-Organization-Id, agencyId).
+ * Espace Kernel d'un chauffeur RidnGo (les passagers sont de simples utilisateurs Yowyob, sans espace) : son
+ * business actor, l'organisation qu'il a demandée depuis RidnGo (organizationRequest, en attendant qu'elle parte
+ * au Kernel) puis son organisation et son agence. Les identifiants accompagnent ses appels Kernel.
  */
 @Builder(toBuilder = true)
 public record KernelSpace(
@@ -19,6 +19,7 @@ public record KernelSpace(
         UUID agencyId,
         KernelSpaceStatus status,
         String statusMessage,
+        KernelOrganizationRequest organizationRequest,
         LocalDateTime updatedAt) {
 
     public static KernelSpace notStarted(UUID userId) {
@@ -37,6 +38,7 @@ public record KernelSpace(
             case PENDING_APPROVAL -> "Votre espace Yowyob est en attente de validation." + detail;
             case ERROR -> "Votre espace Yowyob n'a pas pu être finalisé." + detail
                     + " Une nouvelle tentative aura lieu à votre prochaine connexion.";
+            case NEEDS_ORGANIZATION -> "Créez votre organisation pour conduire avec RidnGo." + detail;
             case NOT_STARTED -> "Votre espace Yowyob n'est pas encore créé : reconnectez-vous pour le finaliser.";
         };
     }

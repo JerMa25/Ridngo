@@ -27,6 +27,7 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -147,18 +148,66 @@ public class UserController {
     }
 
     @PostMapping("/me/kernel-space")
-    @Operation(summary = "Finaliser mon espace Yowyob", description = "Relance, avec mon token, les étapes restantes (après une validation Yowyob par exemple). Rafraîchir ensuite la session pour obtenir les nouveaux droits.")
+    @Operation(summary = "Finaliser mon espace Yowyob (chauffeur ou futur chauffeur)", description = "Relance, avec mon token, les étapes restantes (après une validation Yowyob par exemple). Rafraîchir ensuite la session pour obtenir les nouveaux droits.")
     public Mono<KernelSpaceResponse> retryMyKernelSpace() {
         return getCurrentUserId()
                 .flatMap(kernelSpaceService::ensureSpace)
                 .map(KernelSpaceResponse::of);
     }
 
+    @PostMapping(value = "/me/kernel-organization", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Créer mon organisation (chauffeur ou passager qui devient chauffeur)", description = "Formulaire de création d'organisation du Kernel et pièces (identityDocument obligatoire ; businessRegistration, taxCard, statutes, otherDocument facultatifs). Envoyée au Kernel dès que le business actor est approuvé, puis validée par Yowyob.")
+    public Mono<KernelSpaceResponse> createMyOrganization(
+            @RequestPart("data") KernelOrganizationForm form,
+            @RequestPart(name = "identityDocument", required = false) FilePart identityDocument,
+            @RequestPart(name = "businessRegistration", required = false) FilePart businessRegistration,
+            @RequestPart(name = "taxCard", required = false) FilePart taxCard,
+            @RequestPart(name = "statutes", required = false) FilePart statutes,
+            @RequestPart(name = "otherDocument", required = false) FilePart otherDocument) {
+        record Part(FilePart file, String category, String label) {
+        }
+        List<Part> parts = java.util.stream.Stream.of(
+                        new Part(identityDocument, "IDENTIFICATION", "Pièce d'identité du responsable"),
+                        new Part(businessRegistration, "REGISTRE_COMMERCE", "Registre de commerce"),
+                        new Part(taxCard, "CARTE_CONTRIBUABLE", "Carte de contribuable (NIU)"),
+                        new Part(statutes, "STATUTS", "Statuts"),
+                        new Part(otherDocument, "AUTRE", "Autre pièce"))
+                .filter(part -> part.file() != null)
+                .toList();
+        return Flux.fromIterable(parts)
+                .concatMap(part -> UploadValidator.check(part.file())
+                        .then(org.springframework.core.io.buffer.DataBufferUtils.join(part.file().content()))
+                        .map(buffer -> {
+                            byte[] bytes = new byte[buffer.readableByteCount()];
+                            buffer.read(bytes);
+                            org.springframework.core.io.buffer.DataBufferUtils.release(buffer);
+                            return new KernelSpaceService.DocumentUpload(part.category(), part.label(),
+                                    part.file().filename(), bytes);
+                        }))
+                .collectList()
+                .zipWith(getCurrentUserId())
+                .flatMap(t -> kernelSpaceService.submitOrganization(t.getT2(), form.toRequest(), t.getT1()))
+                .map(KernelSpaceResponse::of);
+    }
+
+    /** Champs de CreateOrganizationRequest du Kernel que le chauffeur remplit. */
+    public record KernelOrganizationForm(String shortName, String longName, String description, String email,
+            String phone, String businessRegistrationNumber, String taxNumber, String legalForm, String ceoName,
+            Integer yearFounded, String websiteUrl, Boolean individualBusiness) {
+        com.yowyob.rideandgo.domain.model.KernelOrganizationRequest toRequest() {
+            return new com.yowyob.rideandgo.domain.model.KernelOrganizationRequest(shortName, longName, description,
+                    email, phone, businessRegistrationNumber, taxNumber, legalForm, ceoName, yearFounded, websiteUrl,
+                    !Boolean.FALSE.equals(individualBusiness), List.of());
+        }
+    }
+
+    /** requestedOrganization : nom de l'organisation demandée par le chauffeur (null s'il ne l'a pas encore fait). */
     public record KernelSpaceResponse(String status, boolean ready, String message, UUID businessActorId,
-            UUID organizationId, UUID agencyId) {
+            UUID organizationId, UUID agencyId, String requestedOrganization) {
         static KernelSpaceResponse of(KernelSpace space) {
             return new KernelSpaceResponse(space.status().name(), space.isReady(), space.explain(),
-                    space.businessActorId(), space.organizationId(), space.agencyId());
+                    space.businessActorId(), space.organizationId(), space.agencyId(),
+                    space.organizationRequest() == null ? null : space.organizationRequest().shortName());
         }
     }
 

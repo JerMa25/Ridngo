@@ -37,6 +37,10 @@ public class KernelSpaceEntity implements Persistable<UUID> {
     @Column("status_message")
     private String statusMessage;
 
+    /** KernelOrganizationRequest en JSON. */
+    @Column("organization_request")
+    private String organizationRequest;
+
     @Column("updated_at")
     private LocalDateTime updatedAt;
 

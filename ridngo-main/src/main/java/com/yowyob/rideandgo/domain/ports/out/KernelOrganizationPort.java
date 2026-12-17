@@ -1,5 +1,6 @@
 package com.yowyob.rideandgo.domain.ports.out;
 
+import com.yowyob.rideandgo.domain.model.KernelOrganizationRequest;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -19,7 +20,14 @@ public interface KernelOrganizationPort {
 
     Flux<OrganizationRef> findMyOrganizations();
 
-    Mono<OrganizationRef> createOrganization(UUID businessActorId, Profile profile);
+    /** POST /api/organizations avec le formulaire rempli par le chauffeur ; code stable dérivé de userId. */
+    Mono<OrganizationRef> createOrganization(UUID businessActorId, UUID userId, KernelOrganizationRequest request);
+
+    /** POST /api/files : dépôt d'une pièce (documentType = catégorie) ; rend l'identifiant du fichier. */
+    Mono<String> uploadDocument(byte[] content, String filename, String category);
+
+    /** POST /api/document-hub/links : rattache une pièce déposée à sa cible (BUSINESS_ACTOR, ORGANIZATION). */
+    Mono<Void> attachDocument(String targetType, UUID targetId, KernelOrganizationRequest.Document document);
 
     Flux<AgencyRef> findAgencies(UUID organizationId);
 

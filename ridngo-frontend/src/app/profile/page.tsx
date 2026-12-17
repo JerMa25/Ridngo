@@ -202,8 +202,20 @@ export default function ProfilePage() {
                </button>
             </div>
 
-            {/* Organisation freelance + agence Kernel de l'utilisateur */}
+            {/* Organisation Yowyob du chauffeur (rien pour un passager) */}
             <KernelSpaceCard />
+
+            {/* Passager : devenir chauffeur = créer son organisation Yowyob, puis enregistrer son véhicule */}
+            {!driverData && !(user?.roles || []).includes('RIDE_AND_GO_ADMIN') && (
+              <a href="/driver/onboarding"
+                className="glass p-6 border-none shadow-sm bg-orange-btn/10 hover:bg-orange-btn hover:text-white transition-colors flex items-center justify-between gap-3 rounded-3xl">
+                <span>
+                  <span className="block font-black">{tr("Devenir chauffeur")}</span>
+                  <span className="block text-xs opacity-70 font-medium">{tr("Créez votre organisation et enregistrez votre véhicule.")}</span>
+                </span>
+                <ChevronRight size={18} />
+              </a>
+            )}
 
             {/* INFO COMPLÉMENTAIRES (Spécifiques Driver) */}
             {driverData && (

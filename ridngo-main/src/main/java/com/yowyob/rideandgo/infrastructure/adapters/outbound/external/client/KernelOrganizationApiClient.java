@@ -37,6 +37,17 @@ public interface KernelOrganizationApiClient {
     @PostExchange("/organizations")
     Mono<Envelope<Organization>> createOrganization(@RequestBody OrganizationRequest request);
 
+    // ─── Pièces (file-core, document-hub) ─────────────────────────────────────
+
+    @PostExchange("/files")
+    Mono<Envelope<StoredFile>> uploadFile(
+            @org.springframework.web.bind.annotation.RequestPart("file") org.springframework.core.io.Resource file,
+            @org.springframework.web.bind.annotation.RequestParam("documentType") String documentType,
+            @org.springframework.web.bind.annotation.RequestParam("public") boolean isPublic);
+
+    @PostExchange("/document-hub/links")
+    Mono<Envelope<JsonNode>> attachDocument(@RequestBody AttachDocumentRequest request);
+
     // ─── Agences ──────────────────────────────────────────────────────────────
 
     @GetExchange("/organizations/{organizationId}/agencies")
@@ -95,7 +106,18 @@ public interface KernelOrganizationApiClient {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record OrganizationRequest(String businessActorId, String code, String service, Boolean isIndividualBusiness,
             String email, String shortName, String longName, String description, String legalForm,
-            Boolean isActive) {
+            Boolean isActive, String businessRegistrationNumber, String taxNumber, String ceoName,
+            Integer yearFounded, String websiteUrl) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record StoredFile(String id, String status) {
+    }
+
+    /** AttachDocumentRequest : targetType, targetId, fileId et documentCategory obligatoires. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record AttachDocumentRequest(String targetType, String targetId, String fileId, String documentCategory,
+            String label) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

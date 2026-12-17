@@ -386,7 +386,7 @@ export function LocationSearch({
                   {tr("Aucun résultat pour \"")}{query}"
                 </Text>
                 <Text style={[styles.emptyHint, { color: Colors.textMuted }]}>
-                  {tr("Essayez un nom de quartier, marché ou monument")}</Text>
+                  {tr("Aucun lieu trouvé : fermez la recherche et touchez la carte pour placer ce point, ou utilisez votre position.")}</Text>
               </View>
             )}
           </KeyboardAvoidingView>

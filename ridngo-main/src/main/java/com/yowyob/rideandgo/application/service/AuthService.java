@@ -6,6 +6,7 @@ import com.yowyob.rideandgo.domain.model.KernelSpace;
 import com.yowyob.rideandgo.domain.model.PendingSsoLogin;
 import com.yowyob.rideandgo.domain.model.Role;
 import com.yowyob.rideandgo.domain.model.User;
+import com.yowyob.rideandgo.domain.model.enums.KernelSpaceStatus;
 import com.yowyob.rideandgo.domain.model.enums.RoleType;
 import com.yowyob.rideandgo.domain.ports.in.AuthUseCase;
 import com.yowyob.rideandgo.domain.ports.out.AuthPort;
@@ -186,7 +187,20 @@ public class AuthService implements AuthUseCase {
      * d'attente de validation ou d'erreur Kernel, l'état est gardé et repris à la connexion suivante.
      * Une organisation créée par RidnGo n'est pas dans le jeton reçu : on le rafraîchit pour qu'il la porte.
      */
+    /**
+     * Espace Kernel des chauffeurs (et des passagers qui ont commencé à devenir chauffeur en demandant leur
+     * organisation) : un passager reste sinon un simple utilisateur Yowyob, ni business actor ni organisation.
+     */
     private Mono<KernelSession> prepareKernelSpace(KernelSession session) {
+        return userRepositoryPort.findUserById(session.userId())
+                .filterWhen(user -> hasRole(user, RoleType.RIDE_AND_GO_DRIVER) ? Mono.just(true)
+                        : kernelSpaceService.getSpace(session.userId())
+                                .map(space -> space.status() != KernelSpaceStatus.NOT_STARTED))
+                .flatMap(driver -> prepareDriverSpace(session))
+                .defaultIfEmpty(session);
+    }
+
+    private Mono<KernelSession> prepareDriverSpace(KernelSession session) {
         return kernelSpaceService.getSpace(session.userId())
                 .flatMap(before -> before.isReady() ? Mono.just(session)
                         : sessionContext.runAs(session.userId(), session.accessToken(),

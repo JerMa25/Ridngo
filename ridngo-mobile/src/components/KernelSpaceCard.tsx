@@ -1,25 +1,27 @@
 import React, { useCallback, useState } from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { userService } from '../services/userService';
 import { useTheme } from '../context/ThemeContext';
 import { Spacing, Radius } from '../types/theme';
 import { tr } from '../i18n';
 
 export type KernelSpace = {
-  status: 'NOT_STARTED' | 'PENDING_APPROVAL' | 'READY' | 'ERROR';
+  status: 'NOT_STARTED' | 'NEEDS_ORGANIZATION' | 'PENDING_APPROVAL' | 'READY' | 'ERROR';
   ready: boolean;
   message: string;
   organizationId?: string;
   agencyId?: string;
+  /** Organisation demandée par le chauffeur, en attente d'envoi ou de validation. */
+  requestedOrganization?: string;
 };
 
 const LABEL: Record<KernelSpace['status'], string> = {
-  READY: 'Prêt', PENDING_APPROVAL: 'En attente de validation', ERROR: 'À finaliser', NOT_STARTED: 'Pas encore créé',
+  READY: 'Prêt', NEEDS_ORGANIZATION: 'Organisation à créer', PENDING_APPROVAL: 'En attente de validation', ERROR: 'À finaliser', NOT_STARTED: 'Pas encore créé',
 };
 
-/** Espace Yowyob de l'utilisateur : son organisation freelance et son agence sur le Kernel. */
+/** Espace Yowyob d'un chauffeur : son organisation et son agence sur le Kernel (rien pour un passager). */
 export function KernelSpaceCard() {
   const { Colors } = useTheme();
   const [space, setSpace] = useState<KernelSpace | null>(null);
@@ -30,7 +32,8 @@ export function KernelSpaceCard() {
   }, []);
   useFocusEffect(load); // au montage et à chaque retour sur le profil
 
-  if (!space) return null;
+  // un passager est un simple utilisateur Yowyob : pas d'espace à afficher
+  if (!space || space.status === 'NOT_STARTED') return null;
   const tone = space.ready ? Colors.green : space.status === 'ERROR' ? Colors.red : Colors.orange;
   const toneBg = space.ready ? Colors.greenBg : space.status === 'ERROR' ? Colors.redBg : Colors.orangeBg;
 
@@ -55,15 +58,21 @@ export function KernelSpaceCard() {
           <View style={[styles.icon, { backgroundColor: toneBg }]}>
             <Ionicons name={space.ready ? 'business' : 'time'} size={18} color={tone} />
           </View>
-          <Text style={[styles.title, { color: Colors.text }]}>{tr("Organisation freelance")}</Text>
+          <Text style={[styles.title, { color: Colors.text }]}>{space.requestedOrganization || tr("Organisation Yowyob")}</Text>
           <View style={[styles.pill, { backgroundColor: toneBg }]}>
             <Text style={[styles.pillText, { color: tone }]}>{tr(LABEL[space.status] ?? LABEL.NOT_STARTED)}</Text>
           </View>
         </View>
         <Text style={[styles.message, { color: Colors.textSecondary }]}>
-          {space.ready ? tr("Votre organisation freelance et votre agence sont actives sur Yowyob.") : tr(space.message)}
+          {space.ready ? tr("Votre organisation et votre agence sont actives sur Yowyob.") : tr(space.message)}
         </Text>
-        {!space.ready && (
+        {space.status === 'NEEDS_ORGANIZATION' && (
+          <TouchableOpacity style={[styles.btn, { backgroundColor: Colors.orange }]}
+            onPress={() => router.push('/(driver)/onboarding' as any)} accessibilityRole="button">
+            <Text style={styles.btnText}>{tr("Créer mon organisation")}</Text>
+          </TouchableOpacity>
+        )}
+        {!space.ready && space.status !== 'NEEDS_ORGANIZATION' && (
           <TouchableOpacity style={[styles.btn, { backgroundColor: Colors.orange }, retrying && { opacity: 0.6 }]}
             onPress={retry} disabled={retrying} accessibilityRole="button">
             {retrying ? <ActivityIndicator color="#FFFFFF" size="small" />

@@ -2,6 +2,7 @@ package com.yowyob.rideandgo.application.service;
 
 import com.yowyob.rideandgo.domain.exception.KernelApprovalPendingException;
 import com.yowyob.rideandgo.domain.exception.KernelSpaceNotReadyException;
+import com.yowyob.rideandgo.domain.model.KernelOrganizationRequest;
 import com.yowyob.rideandgo.domain.model.KernelSpace;
 import com.yowyob.rideandgo.domain.model.KernelSpaceCodes;
 import com.yowyob.rideandgo.domain.model.User;
@@ -53,14 +54,72 @@ class KernelSpaceServiceTest {
                 .firstName("Peggy").lastName("N.").email("peggy@example.com").telephone("690000000").build()));
         when(kernel.ensureOwnerRole(any(), any(), any())).thenReturn(Mono.empty());
         when(kernel.ensureServices(any(), anyList())).thenReturn(Mono.empty());
+        when(kernel.findMyOrganizations()).thenReturn(Flux.empty());
+        when(kernel.attachDocument(any(), any(), any())).thenReturn(Mono.empty());
+    }
+
+    private final KernelOrganizationRequest.Document identity =
+            new KernelOrganizationRequest.Document("file-1", "IDENTIFICATION", "CNI");
+
+    /** Formulaire d'organisation déjà rempli par le chauffeur dans RidnGo. */
+    private void requested() {
+        spaces.save(KernelSpace.builder().userId(userId).status(KernelSpaceStatus.PENDING_APPROVAL)
+                .organizationRequest(new KernelOrganizationRequest("Taxi Peggy", "Taxi Peggy SARL", null, null, null,
+                        null, null, null, null, null, null, true, List.of(identity)))
+                .build()).block();
     }
 
     @Test
-    void firstConnectionCreatesBusinessActorFreelanceOrganizationAndAgency() {
+    void driverWithoutOrganizationIsAskedToCreateIt() {
+        when(kernel.findMyBusinessActor()).thenReturn(Mono.empty());
+        when(kernel.createBusinessActor(any())).thenReturn(Mono.just(new BusinessActorRef(actorId, "PENDING_REVIEW")));
+
+        StepVerifier.create(service.ensureSpace(userId))
+                .assertNext(space -> {
+                    assertEquals(KernelSpaceStatus.NEEDS_ORGANIZATION, space.status());
+                    assertEquals(actorId, space.businessActorId());
+                    assertTrue(space.explain().contains("Créez votre organisation"));
+                })
+                .verifyComplete();
+        verify(kernel, never()).createOrganization(any(), any(), any());
+    }
+
+    @Test
+    void submittedOrganizationUploadsDocumentsOnTheBusinessActorAndWaitsForItsApproval() {
+        when(kernel.findMyBusinessActor()).thenReturn(Mono.just(new BusinessActorRef(actorId, "PENDING_REVIEW")));
+        when(kernel.uploadDocument(any(), eq("cni.pdf"), eq("IDENTIFICATION"))).thenReturn(Mono.just("file-9"));
+        var form = new KernelOrganizationRequest("Taxi Peggy", "Taxi Peggy SARL", null, null, null, null, null, null,
+                null, null, null, true, List.of());
+
+        StepVerifier.create(service.submitOrganization(userId, form, List.of(
+                        new KernelSpaceService.DocumentUpload("IDENTIFICATION", "CNI", "cni.pdf", new byte[] {1}))))
+                .assertNext(space -> {
+                    assertEquals(KernelSpaceStatus.PENDING_APPROVAL, space.status());
+                    assertEquals("file-9", space.organizationRequest().documents().get(0).fileId());
+                    assertTrue(space.statusMessage().contains("Taxi Peggy"));
+                })
+                .verifyComplete();
+        verify(kernel).attachDocument(eq("BUSINESS_ACTOR"), eq(actorId), any());
+        verify(kernel, never()).createOrganization(any(), any(), any());
+    }
+
+    @Test
+    void organizationFormNeedsAnIdentityDocument() {
+        var form = new KernelOrganizationRequest("Taxi Peggy", "Taxi Peggy SARL", null, null, null, null, null, null,
+                null, null, null, true, List.of());
+        StepVerifier.create(service.submitOrganization(userId, form, List.of()))
+                .expectError(IllegalArgumentException.class)
+                .verify();
+        verify(kernel, never()).createBusinessActor(any());
+    }
+
+    @Test
+    void approvedDriverGetsTheRequestedOrganizationWithItsDocumentsAndAgency() {
+        requested();
         when(kernel.findMyBusinessActor()).thenReturn(Mono.empty());
         when(kernel.createBusinessActor(any())).thenReturn(Mono.just(new BusinessActorRef(actorId, "APPROVED")));
         when(kernel.findMyOrganizations()).thenReturn(Flux.empty());
-        when(kernel.createOrganization(eq(actorId), any()))
+        when(kernel.createOrganization(eq(actorId), eq(userId), any()))
                 .thenReturn(Mono.just(new OrganizationRef(orgId, "X", true, "APPROVED")));
         when(kernel.findAgencies(orgId)).thenReturn(Flux.empty());
         when(kernel.createAgency(eq(orgId), any())).thenReturn(Mono.just(new AgencyRef(agencyId, null)));
@@ -77,11 +136,13 @@ class KernelSpaceServiceTest {
 
         verify(kernel).ensureOwnerRole(userId, orgId, "ORGANIZATION_ADMIN");
         verify(kernel).ensureServices(orgId, List.of("RESOURCE", "NOTIFICATION"));
+        verify(kernel).attachDocument("ORGANIZATION", orgId, identity);
         assertTrue(spaces.get(userId).isReady());
     }
 
     @Test
     void businessActorAwaitingValidationStopsBeforeOrganization() {
+        requested();
         when(kernel.findMyBusinessActor()).thenReturn(Mono.empty());
         when(kernel.createBusinessActor(any()))
                 .thenReturn(Mono.just(new BusinessActorRef(actorId, "PENDING_REVIEW")));
@@ -94,14 +155,15 @@ class KernelSpaceServiceTest {
                 })
                 .verifyComplete();
 
-        verify(kernel, never()).createOrganization(any(), any());
+        verify(kernel, never()).createOrganization(any(), any(), any());
     }
 
     @Test
     void kernelRefusingOrganizationUntilApprovalKeepsProgress() {
+        requested();
         when(kernel.findMyBusinessActor()).thenReturn(Mono.just(new BusinessActorRef(actorId, null)));
         when(kernel.findMyOrganizations()).thenReturn(Flux.empty());
-        when(kernel.createOrganization(eq(actorId), any()))
+        when(kernel.createOrganization(eq(actorId), eq(userId), any()))
                 .thenReturn(Mono.error(new KernelApprovalPendingException("Profil business à valider.")));
 
         StepVerifier.create(service.ensureSpace(userId))
@@ -132,16 +194,17 @@ class KernelSpaceServiceTest {
                 .verifyComplete();
 
         verify(kernel, never()).createBusinessActor(any());
-        verify(kernel, never()).createOrganization(any(), any());
+        verify(kernel, never()).createOrganization(any(), any(), any());
         verify(kernel, never()).createAgency(any(), any());
     }
 
     @Test
     void otherOrganizationsOfTheUserAreNotReused() {
+        requested();
         when(kernel.findMyBusinessActor()).thenReturn(Mono.just(new BusinessActorRef(actorId, "APPROVED")));
         when(kernel.findMyOrganizations())
                 .thenReturn(Flux.just(new OrganizationRef(UUID.randomUUID(), "SA-ENTREPRISE", false, "APPROVED")));
-        when(kernel.createOrganization(eq(actorId), any()))
+        when(kernel.createOrganization(eq(actorId), eq(userId), any()))
                 .thenReturn(Mono.just(new OrganizationRef(orgId, null, true, "APPROVED")));
         when(kernel.findAgencies(orgId)).thenReturn(Flux.empty());
         when(kernel.createAgency(eq(orgId), any())).thenReturn(Mono.just(new AgencyRef(agencyId, null)));
@@ -153,9 +216,10 @@ class KernelSpaceServiceTest {
 
     @Test
     void ownerRoleAndServicesFailuresDoNotBlockTheSpace() {
+        requested();
         when(kernel.findMyBusinessActor()).thenReturn(Mono.just(new BusinessActorRef(actorId, "APPROVED")));
         when(kernel.findMyOrganizations()).thenReturn(Flux.empty());
-        when(kernel.createOrganization(eq(actorId), any()))
+        when(kernel.createOrganization(eq(actorId), eq(userId), any()))
                 .thenReturn(Mono.just(new OrganizationRef(orgId, null, true, null)));
         when(kernel.findAgencies(orgId)).thenReturn(Flux.empty());
         when(kernel.createAgency(eq(orgId), any())).thenReturn(Mono.just(new AgencyRef(agencyId, null)));
@@ -192,13 +256,13 @@ class KernelSpaceServiceTest {
     }
 
     @Test
-    void requireReadySpaceExplainsPendingValidation() {
+    void requireReadySpaceAsksForTheOrganization() {
         when(kernel.findMyBusinessActor()).thenReturn(Mono.just(new BusinessActorRef(actorId, "PENDING")));
 
         StepVerifier.create(service.requireReadySpace(userId))
                 .expectErrorSatisfies(e -> {
                     assertTrue(e instanceof KernelSpaceNotReadyException);
-                    assertTrue(e.getMessage().contains("en attente de validation"));
+                    assertTrue(e.getMessage().contains("Créez votre organisation"));
                 })
                 .verify();
     }
@@ -220,7 +284,7 @@ class KernelSpaceServiceTest {
 
         verify(kernel, never()).findMyBusinessActor();
         verify(kernel, never()).createBusinessActor(any());
-        verify(kernel, never()).createOrganization(any(), any());
+        verify(kernel, never()).createOrganization(any(), any(), any());
         verify(kernel, never()).createAgency(any(), any());
     }
 
@@ -248,7 +312,7 @@ class KernelSpaceServiceTest {
                     assertEquals(agencyId, space.agencyId());
                 })
                 .verifyComplete();
-        verify(kernel, never()).createOrganization(any(), any());
+        verify(kernel, never()).createOrganization(any(), any(), any());
     }
 
     @Test

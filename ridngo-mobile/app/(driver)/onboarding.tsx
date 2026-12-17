@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
   TouchableOpacity, TextInput, ActivityIndicator, Alert, Switch
@@ -6,13 +6,15 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { vehicleApi } from '../../src/services/api';
+import { vehicleApi, KEYCHAIN } from '../../src/services/api';
 import api from '../../src/services/api';
 import { DarkColors, Spacing, Radius } from '../../src/types/theme';
 import { useTheme } from '../../src/context/ThemeContext';
 import * as SecureStore from 'expo-secure-store';
 import * as Linking from 'expo-linking';
 import { tr } from '../../src/i18n';
+import { OrganizationStep } from '../../src/components/OrganizationStep';
+import { useAuth } from '../../src/context/AuthContext';
 
 type Step = 0 | 1 | 2;
 
@@ -33,6 +35,10 @@ export default function DriverOnboarding() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const isAddVehicleOnly = mode === 'addVehicle'; // Chauffeur existant sans véhicule : on saute l'étape syndicat
   const [step, setStep] = useState<Step>(0);
+  // Un chauffeur doit d'abord avoir son organisation Yowyob validée : ses véhicules y sont rattachés
+  const [organizationReady, setOrganizationReady] = useState(false);
+  const onOrganizationReady = useCallback(() => setOrganizationReady(true), []);
+  const { refreshUser } = useAuth();
   const [loading, setLoading] = useState(false);
   const [driverId, setDriverId] = useState<string | null>(null);
 
@@ -122,6 +128,13 @@ export default function DriverOnboarding() {
       // axios (XHR natif) et non fetch : le fetch d'Expo SDK 58 refuse les parts { string }
       await api.post('/api/v1/users/driver', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
 
+      // Un passager devient chauffeur : son rôle local suit (sinon l'espace chauffeur resterait fermé)
+      const raw = await SecureStore.getItemAsync('user');
+      if (raw && JSON.parse(raw).role !== 'DRIVER') {
+        await SecureStore.setItemAsync('user', JSON.stringify({ ...JSON.parse(raw), role: 'DRIVER' }), KEYCHAIN);
+        await refreshUser();
+      }
+
       if (isAddVehicleOnly) {
         // Le chauffeur existe déjà et a juste besoin d'un véhicule : pas de vérification syndicale à refaire.
         Alert.alert(tr("Succès"), tr("Votre véhicule a été enregistré."), [
@@ -194,8 +207,11 @@ export default function DriverOnboarding() {
         </View>
       )}
 
+      {/* Étape organisation — avant le véhicule */}
+      {!organizationReady && step === 0 && <OrganizationStep onReady={onOrganizationReady} />}
+
       {/* Step 0 — Vehicle */}
-      {step === 0 && (
+      {organizationReady && step === 0 && (
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.stepHeader}>
             <View style={styles.stepIcon}>

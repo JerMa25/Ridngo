@@ -139,8 +139,19 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {/* Organisation freelance + agence Kernel de l'utilisateur */}
+        {/* Organisation Yowyob (affichée dès que la personne a commencé à devenir chauffeur) */}
         <KernelSpaceCard />
+
+        {/* Devenir chauffeur : créer son organisation Yowyob, puis enregistrer son véhicule (comme sur le web) */}
+        <TouchableOpacity style={[styles.menuGroup, { backgroundColor: Colors.orangeBg, borderColor: Colors.orange, flexDirection: 'row', alignItems: 'center', padding: Spacing.md, gap: 12 }]}
+          onPress={() => router.push('/(driver)/onboarding' as any)} accessibilityRole="button">
+          <Ionicons name="car-sport" size={22} color={Colors.orange} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: Colors.text, fontWeight: '900', fontSize: 15 }}>{tr("Devenir chauffeur")}</Text>
+            <Text style={{ color: Colors.textSecondary, fontSize: 12, marginTop: 2 }}>{tr("Créez votre organisation et enregistrez votre véhicule.")}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={Colors.orange} />
+        </TouchableOpacity>
 
         {/* Apparence */}
         <View style={styles.section}>

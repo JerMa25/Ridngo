@@ -1,11 +1,12 @@
 "use client"
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api-client';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
+import OrganizationStep from './OrganizationStep';
 import VehicleStep from './VehicleStep';
 import SyndicateStep from './SyndicateStep';
 import { tr } from '@/lib/i18n';
@@ -21,7 +22,9 @@ export default function DriverOnboardingPage() {
 function OnboardingContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const [step, setStep] = useState(1); 
+  // 0 : organisation Yowyob (obligatoire pour un chauffeur), 1 : véhicule, 2 : syndicat, 3 : terminé
+  const [step, setStep] = useState(0);
+  const organizationReady = useCallback(() => setStep(s => (s === 0 ? 1 : s)), []);
   const [loading, setLoading] = useState(false);
   const [driverId, setDriverId] = useState<string | null>(null);
 
@@ -67,6 +70,12 @@ function OnboardingContent() {
         </div>
 
         <AnimatePresence mode="wait">
+          {step === 0 && (
+            <motion.div key="o" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
+              <OrganizationStep onReady={organizationReady} />
+            </motion.div>
+          )}
+
           {step === 1 && (
             <motion.div key="v" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
               <VehicleStep onComplete={() => setStep(2)} />

@@ -1,5 +1,7 @@
 package com.yowyob.rideandgo.infrastructure.adapters.outbound.persistence;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yowyob.rideandgo.domain.model.KernelOrganizationRequest;
 import com.yowyob.rideandgo.domain.model.KernelSpace;
 import com.yowyob.rideandgo.domain.model.enums.KernelSpaceStatus;
 import com.yowyob.rideandgo.domain.ports.out.KernelSpaceRepositoryPort;
@@ -16,6 +18,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class KernelSpaceR2dbcAdapter implements KernelSpaceRepositoryPort {
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private final KernelSpaceR2dbcRepository repository;
 
     @Override
@@ -28,7 +32,7 @@ public class KernelSpaceR2dbcAdapter implements KernelSpaceRepositoryPort {
         KernelSpaceEntity entity = new KernelSpaceEntity(space.userId(), space.businessActorId(),
                 space.organizationId(), space.agencyId(),
                 (space.status() == null ? KernelSpaceStatus.NOT_STARTED : space.status()).name(),
-                space.statusMessage(), LocalDateTime.now(), false);
+                space.statusMessage(), write(space.organizationRequest()), LocalDateTime.now(), false);
         return repository.existsById(space.userId())
                 .flatMap(exists -> {
                     entity.setNewEntity(!exists);
@@ -51,7 +55,24 @@ public class KernelSpaceR2dbcAdapter implements KernelSpaceRepositoryPort {
                 .agencyId(e.getAgencyId())
                 .status(status)
                 .statusMessage(e.getStatusMessage())
+                .organizationRequest(read(e.getOrganizationRequest()))
                 .updatedAt(e.getUpdatedAt())
                 .build();
+    }
+
+    private static String write(KernelOrganizationRequest request) {
+        try {
+            return request == null ? null : JSON.writeValueAsString(request);
+        } catch (Exception e) {
+            throw new IllegalStateException("Demande d'organisation illisible", e);
+        }
+    }
+
+    private static KernelOrganizationRequest read(String json) {
+        try {
+            return json == null || json.isBlank() ? null : JSON.readValue(json, KernelOrganizationRequest.class);
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.yowyob.rideandgo.infrastructure.adapters.outbound.external;
 
+import com.yowyob.rideandgo.domain.model.KernelOrganizationRequest;
 import com.yowyob.rideandgo.domain.ports.out.KernelOrganizationPort;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
@@ -29,9 +30,20 @@ public class FakeKernelOrganizationAdapter implements KernelOrganizationPort {
     }
 
     @Override
-    public Mono<OrganizationRef> createOrganization(UUID businessActorId, Profile profile) {
-        log.info("🛠 MODE FAKE : organisation freelance simulée pour {}", profile.userId());
-        return Mono.just(new OrganizationRef(derived(profile.userId(), "org"), null, true, "APPROVED"));
+    public Mono<OrganizationRef> createOrganization(UUID businessActorId, UUID userId,
+            KernelOrganizationRequest request) {
+        log.info("🛠 MODE FAKE : organisation « {} » simulée pour {}", request.shortName(), userId);
+        return Mono.just(new OrganizationRef(derived(userId, "org"), null, request.individualBusiness(), "APPROVED"));
+    }
+
+    @Override
+    public Mono<String> uploadDocument(byte[] content, String filename, String category) {
+        return Mono.just(UUID.randomUUID().toString());
+    }
+
+    @Override
+    public Mono<Void> attachDocument(String targetType, UUID targetId, KernelOrganizationRequest.Document document) {
+        return Mono.empty();
     }
 
     @Override

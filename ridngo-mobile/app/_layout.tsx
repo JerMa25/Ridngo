@@ -25,9 +25,12 @@ function useSessionGuard() {
   useEffect(() => {
     if (isLoading) return;
     const home = homeFor(user?.role);
+    // un passager peut ouvrir l'inscription chauffeur (organisation puis véhicule), comme sur le web
+    const becomingDriver = group === '(driver)' && (segments as string[])[1] === 'onboarding';
     const allowed = !user ? group === '(auth)'
       : user.role === 'DRIVER' ? group === '(driver)'
-      : group === '(passenger)';
+      : user.role === 'ADMIN' ? group === '(passenger)'
+      : group === '(passenger)' || becomingDriver;
     if (!allowed) router.replace(home as any);
   }, [user, isLoading, group]);
 }
