@@ -58,7 +58,6 @@ public class AuthService implements AuthUseCase {
     private final ExternalUserPort externalUserPort;
     private final KernelSpaceService kernelSpaceService;
     private final SessionContextPort sessionContext;
-    private final String tenantId;
     private final Set<String> redirectUris;
     private final Duration pendingTtl;
     private final Duration provisioningTimeout;
@@ -74,7 +73,6 @@ public class AuthService implements AuthUseCase {
             ExternalUserPort externalUserPort,
             KernelSpaceService kernelSpaceService,
             SessionContextPort sessionContext,
-            @Value("${application.kernel.tenant-id}") String tenantId,
             @Value("${application.sso.redirect-uris}") List<String> redirectUris,
             @Value("${application.sso.pending-ttl:10m}") Duration pendingTtl,
             @Value("${application.kernel.space.provisioning-timeout:30s}") Duration provisioningTimeout) {
@@ -85,7 +83,6 @@ public class AuthService implements AuthUseCase {
         this.externalUserPort = externalUserPort;
         this.kernelSpaceService = kernelSpaceService;
         this.sessionContext = sessionContext;
-        this.tenantId = tenantId;
         this.redirectUris = redirectUris.stream().map(String::trim).filter(u -> !u.isEmpty())
                 .collect(Collectors.toUnmodifiableSet());
         this.pendingTtl = pendingTtl;
@@ -152,12 +149,9 @@ public class AuthService implements AuthUseCase {
 
     /** Compte local + espace Kernel + rôles RidnGo, pour toute session Kernel obtenue. */
     private Mono<AuthResponse> openSession(KernelSession session, RoleType requestedRole) {
-        if (session.tenantId() != null && !tenantId.equalsIgnoreCase(session.tenantId())) {
-            log.warn("⛔ Connexion de {} dans le tenant {} (attendu : {})", session.userId(), session.tenantId(),
-                    tenantId);
-            return Mono.error(new AuthenticationFailedException(
-                    "RidnGo utilise votre espace personnel Yowyob : choisissez-le sur Yowyob One ID puis reconnectez-vous."));
-        }
+        // Chaque utilisateur travaille dans le tenant de son jeton YowAuth (espace choisi sur Yowyob One ID) :
+        // RidnGo ne l'impose pas, et ses appels Kernel partent avec ce tenant (WebClientConfig).
+        log.info("Connexion de {} dans le tenant {}", session.userId(), session.tenantId());
         return ensureLocalUser(session, requestedRole)
                 .flatMap(hasAccount -> hasAccount
                         ? prepareKernelSpace(session).flatMap(this::withLocalRoles)

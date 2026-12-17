@@ -264,18 +264,44 @@ public class WebClientConfig {
      * X-Client-Id + X-Api-Key (lus depuis application.kernel.client-id / api-key).
      */
     private ExchangeFilterFunction kernelAuthFilter() {
-        return (request, next) -> {
-            ClientRequest.Builder requestBuilder = ClientRequest.from(request)
-                    .headers(headers -> {
-                        headers.set("X-Client-Id", kernelClientId);
-                        headers.set("X-Api-Key", kernelApiKey);
-                        // X-Tenant-Id requis pour les endpoints tenant-scoped du Kernel Core
-                        if (kernelTenantId != null && !kernelTenantId.isBlank()) {
-                            headers.set("X-Tenant-Id", kernelTenantId);
-                        }
-                    });
-            return next.exchange(requestBuilder.build());
-        };
+        return (request, next) -> currentUserTenant()
+                .defaultIfEmpty(kernelTenantId == null ? "" : kernelTenantId)
+                .flatMap(tenant -> next.exchange(ClientRequest.from(request)
+                        .headers(headers -> {
+                            headers.set("X-Client-Id", kernelClientId);
+                            headers.set("X-Api-Key", kernelApiKey);
+                            // X-Tenant-Id : tenant de l'utilisateur (son jeton YowAuth), sinon le tenant configuré
+                            if (!tenant.isBlank()) {
+                                headers.set("X-Tenant-Id", tenant);
+                            }
+                        })
+                        .build()));
+    }
+
+    /**
+     * Tenant de l'utilisateur connecté, lu dans son jeton YowAuth (claim tenantId) : chaque utilisateur travaille
+     * dans l'espace Yowyob qu'il a choisi sur Yowyob One ID, RidnGo n'en impose aucun.
+     */
+    private static Mono<String> currentUserTenant() {
+        return ReactiveSecurityContextHolder.getContext()
+                .mapNotNull(ctx -> ctx.getAuthentication())
+                .mapNotNull(auth -> auth.getCredentials() instanceof String token ? tenantOf(token) : null);
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JWT_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    static String tenantOf(String jwt) {
+        try {
+            String[] parts = jwt.split("\\.");
+            if (parts.length < 2) {
+                return null;
+            }
+            var node = JWT_JSON.readTree(java.util.Base64.getUrlDecoder().decode(parts[1])).path("tenantId");
+            return node.isValueNode() && !node.asText().isBlank() ? node.asText() : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private ExchangeFilterFunction addBearerToken() {

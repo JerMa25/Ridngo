@@ -92,7 +92,7 @@ class AuthServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new AuthService(authPort, logins, drivers, users, externalUsers, spaces, sessionContext, TENANT,
+        service = new AuthService(authPort, logins, drivers, users, externalUsers, spaces, sessionContext,
                 List.of(WEB_CALLBACK, MOBILE_RELAY), Duration.ofMinutes(10), Duration.ofSeconds(5));
         when(sessionContext.runAs(any(), any(), any())).thenAnswer(inv -> inv.getArgument(2));
         when(spaces.getSpace(userId)).thenReturn(Mono.just(readySpace()));
@@ -280,15 +280,16 @@ class AuthServiceTest {
     }
 
     @Test
-    void anotherTenantIsRefused() {
+    void aUserOfAnotherTenantIsAccepted() {
         String state = pendingLogin(null);
         when(authPort.exchangeCode(eq("code-1"), anyString(), anyString())).thenReturn(Mono.just(new KernelSession(
-                userId, "22222222-2222-2222-2222-222222222222", orgId, null, "t1", "r1", "peggy", List.of())));
+                userId, "22222222-2222-2222-2222-222222222222", null, null, "t1", "r1", "peggy", List.of())));
+        when(users.findUserById(userId)).thenReturn(Mono.just(withRoles(userId, RoleType.RIDE_AND_GO_PASSENGER)));
+        when(spaces.getSpace(userId)).thenReturn(Mono.just(KernelSpace.notStarted(userId)));
 
         StepVerifier.create(service.completeSso(state, "code-1"))
-                .expectError(AuthenticationFailedException.class)
-                .verify();
-        verify(users, never()).save(any());
+                .assertNext(response -> assertEquals(List.of("RIDE_AND_GO_PASSENGER"), response.roles()))
+                .verifyComplete();
     }
 
     // ─── Espace Kernel ────────────────────────────────────────────────────────
